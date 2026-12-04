@@ -1,10 +1,16 @@
 import { In, MoreThan, Not } from 'typeorm'
 import type { EntityManager } from '@dsh-cloud/database-client'
-import type { RunEvent, RunEventPayload, RunModel, RunStatus } from '@dsh-cloud/contracts'
+import type { RunEvent, RunEventPayload, RunModel, RunSnapshot, RunStatus } from '@dsh-cloud/contracts'
 import { RunEntity, RunEventEntity, type RunRow } from './entities.ts'
 
 export class RunOwnershipLostError extends Error {}
 export type TimedEvent = { event: RunEventPayload; time: number }
+
+export function toSnapshot(row: RunRow): RunSnapshot {
+  return { id: row.id, sessionId: row.session_id, status: row.status, input: row.input,
+    model: row.model ? JSON.parse(row.model) as RunModel : null, error: row.error,
+    lastEventSeq: row.event_sequence, createdAt: row.created_at, updatedAt: row.updated_at }
+}
 
 function serialize({ event, time }: TimedEvent) {
   const { type, ...data } = event
@@ -24,6 +30,24 @@ export class RunRepository {
     await this.runs.insert({ id: run.id, session_id: run.sessionId, request_id: run.requestId, input: run.input,
       model: run.model ? JSON.stringify(run.model) : null, status: 'queued', error: null, event_sequence: 0,
       owner_token: null, active_session: null, created_at: time, updated_at: time })
+  }
+
+  /** Newest first. */
+  async listBySession(sessionId: string, limit = 50): Promise<RunSnapshot[]> {
+    return (await this.runs.find({ where: { session_id: sessionId }, order: { created_at: 'DESC', id: 'DESC' }, take: limit })).map(toSnapshot)
+  }
+
+  /** A queued or running run already claims the session. */
+  hasActive(sessionId: string): Promise<boolean> {
+    return this.runs.existsBy({ session_id: sessionId, status: In(['queued', 'running']) })
+  }
+
+  /** Replay metadata plus one page of events, without reading the run's input. */
+  async observe(id: string, after: number) {
+    const run = await this.runs.findOne({ where: { id }, select: { id: true, status: true, event_sequence: true } })
+    if (!run) return undefined
+    const events = after < run.event_sequence ? await this.eventsAfter(id, after) : []
+    return { status: run.status, lastEventSeq: run.event_sequence, events }
   }
 
   /** Another run of the same session currently holds the session. */

@@ -41,3 +41,33 @@ export interface RunEvent {
   time: number
   event: RunEventPayload
 }
+
+/** `POST /api/runs`. `requestId` stays stable across retries of the same submission. */
+export interface RunRequest {
+  sessionId: string
+  requestId: string
+  input: string
+  model?: RunModel
+}
+
+export interface RunAccepted {
+  runId: string
+  sessionId: string
+  /** False when this `requestId` was already submitted; `runId` is the original run. */
+  accepted: boolean
+}
+
+export interface RunSnapshot {
+  id: string
+  sessionId: string
+  status: RunStatus
+  input: string
+  model: RunModel | null
+  error: string | null
+  lastEventSeq: number
+  createdAt: number
+  updatedAt: number
+}
+
+/** SSE frames: a snapshot to bootstrap from, then ordered events whose `id:` is `sequence`. */
+export type RunStreamEvent = { type: 'snapshot'; run: RunSnapshot } | ({ type: 'event' } & RunEvent)

@@ -1,12 +1,16 @@
 # dsh-cloud
 
-从 `../ghost` 抽出来的 Agent Worker。和 ghost 的区别只有一处：Worker 不再加载写死的 `cordis-core.yml`，改为加载一个 Profile 目录（`agent.yml` + 它自己的 `node_modules`），数据库和会话持久化由 Worker 在 `boot()` 的 `prepare` 中注入。
+从 `../ghost` 抽出来的 Agent Worker 与 API。和 ghost 的区别只有一处：Worker 不再加载写死的 `cordis-core.yml`，改为加载一个 Profile 目录（`agent.yml` + 它自己的 `node_modules`），数据库和会话持久化由 Worker 在 `boot()` 的 `prepare` 中注入。
 
 DSH 版本：`0.2.3-alpha.3`（npm 上还没有正式的 0.2.3）。
 
 ## 目录
 
 ```text
+apps/api/
+  main.ts                 进程入口：HTTP + outbox 投递到 Redis
+  run-service.ts          提交 run（幂等、同会话占用检查）与查询
+  routes/runs.ts          提交、查询、SSE 回放
 apps/agent-worker/
   main.ts                 进程入口：BullMQ 消费 → run-handler → runtime
   run-handler.ts          准入、owner token、100ms 批量落事件（沿用 ghost）
@@ -20,7 +24,7 @@ packages/
   contracts/              RunJob、RunEventPayload 等类型
   config/                 Worker 部署配置（.env）
 examples/echo-agent/      最小 Profile：Agent 内核 + 回显模型（不需要密钥）
-scripts/smoke.ts          不依赖 Redis 的端到端检查
+scripts/smoke.ts          不依赖 Redis 的端到端检查（HTTP → outbox → Worker → SSE）
 docs/                     设计文档与评审意见
 ```
 
@@ -35,6 +39,9 @@ docs/                     设计文档与评审意见
 | 同会话并发 | defer 排队 | 不排队，判失败 `SESSION_BUSY` |
 | 模型 | 环境变量 `MODEL_PROVIDER/NAME` | run 可以带 `model`；新会话不带时取 Profile 中的 `agent-default-model`，已有会话沿用原来的选择 |
 | `messages` 表 | 有 | 删除 |
+| API 身份 | `userId` + `channel` 定位会话 | 直接用 `sessionId`，暂无鉴权 |
+| 提交时会话占用 | 排在前一个 run 之后 | 会话已有 queued/running 的 run 时直接 409 `SESSION_BUSY` |
+| SSE 起点 | snapshot（含折叠后的视图）后接新事件 | snapshot 只有元数据且不带 `id`，随后从第 1 条事件完整回放 |
 
 ## 运行
 
@@ -48,8 +55,21 @@ npm run smoke                     # SQLite，不需要 Redis
 
 ```bash
 cp .env.example .env              # 设置 AGENT_PROFILE_DIR、数据库、REDIS_URL
+npm run start:api
 npm run start:worker
 ```
+
+## API
+
+| | |
+|---|---|
+| `POST /api/runs` | `{ sessionId, requestId, input, model? }` → 202 `{ runId, sessionId, accepted }`。同一 `requestId` 重试返回原 run；内容不同返回 409；会话正忙返回 409 |
+| `GET /api/runs/:runId` | run 快照：状态、错误、`lastEventSeq` |
+| `GET /api/runs/:runId/events` | SSE。先发 `{type:'snapshot'}`，再发 `{type:'event', sequence, event}`，`id:` 为 `sequence`；断线后可以用 `Last-Event-ID` 或 `?after=` 续读；run 结束后关闭连接 |
+| `GET /api/sessions/:sessionId/runs` | 会话的 run 列表，新的在前，最多 50 条 |
+| `GET /api/health` | |
+
+`sessionId` 由调用方生成，允许字母、数字和 `._:-`。`model` 的取值要和 Profile 中配置的 provider 一致，API 不做校验，填错会在 Worker 中失败。
 
 ## Profile 约定
 
@@ -59,7 +79,7 @@ npm run start:worker
 
 ## 还没做
 
-- API（提交 run、SSE、outbox 投递）：ghost 的 `apps/api` 还没有搬过来。`run_outbox` 表和 `outboxStore` 已保留；
+- 鉴权：API 目前不区分调用方；
 - 取消、Supervisor、上传与预检、凭据服务；
 - 平台的模型配置与数据源（见设计讨论）；
-- 经过 Redis 的完整链路没有在本机跑过：本机没有 Redis，Docker 也没有启动。
+- 经过 Redis 的完整链路（API 的 outbox 投递 → BullMQ → Worker）没有在本机跑过：本机没有 Redis，Docker 也没有启动。smoke 用直接调用 handler 代替了这一段。

@@ -1,0 +1,16 @@
+{
+  "name": "@dsh-cloud/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "^5.12.5",
+    "@fastify/cors": "^11.3.0",
+    "pino-pretty": "^13.2.0",
+    "@dsh-cloud/config": "*",
+    "@dsh-cloud/contracts": "*",
+    "@dsh-cloud/database": "*",
+    "@dsh-cloud/database-client": "*",
+    "@dsh-cloud/queue": "*"
+  }
+}

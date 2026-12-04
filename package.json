@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "start:worker": "node apps/agent-worker/main.ts",
-    "submit": "node scripts/submit-run.ts",
+    "start:api": "node apps/api/main.ts",
     "smoke": "node scripts/smoke.ts",
     "check": "tsc -p tsconfig.json"
   },
