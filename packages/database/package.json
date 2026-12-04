@@ -1,0 +1,15 @@
+{
+  "name": "@dsh-cloud/database",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./business/index.ts",
+    "./session": "./session/index.ts"
+  },
+  "dependencies": {
+    "@dsh-cloud/contracts": "*",
+    "@dsh-cloud/database-client": "*",
+    "typeorm": "1.1.2"
+  }
+}
