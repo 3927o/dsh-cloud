@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { hostname } from 'node:os'
 import type { DatabaseAccess, EntityManager } from '@dsh-cloud/database-client'
 import { SessionRepository, type SessionRow, type WriterRow } from '@dsh-cloud/database/session'
-import { SessionLogOffset, type SessionEvent, type SessionHeader, type SessionId } from '@deepseek-ai/dsh-session'
+import { KNOWN_SESSION_EVENT_TYPES, SessionLogOffset, type SessionEvent, type SessionHeader, type SessionId } from '@deepseek-ai/dsh-session'
 import {
   SessionAlreadyExistsError, SessionAlreadyOwnedError, SessionFormatUnsupportedError,
   SessionOwnershipLostError, SessionPersistenceCorruptionError, SessionPersistenceNotFoundError,
@@ -45,7 +45,7 @@ export class SessionStore {
   list(): Promise<readonly SessionPersistenceSnapshot[]> {
     return this.db.read(async manager => (await new SessionRepository(manager).list()).map(row => this.snapshot(row)))
   }
-  async create(header: SessionHeader, inheritedEventCount?: number) {
+  async create(header: SessionHeader, inheritedEventCount?: number, initialEvents: readonly SessionEvent[] = []) {
     const snapshot = materializeCreateHeader(header)
     assertVersion(snapshot)
     if (typeof snapshot.isSeeded !== 'boolean') throw new TypeError('Session header requires isSeeded')
@@ -58,6 +58,11 @@ export class SessionStore {
         if (await repo.find(header.id)) throw new SessionAlreadyExistsError(header.id)
         await repo.insert({ id: header.id, header: JSON.stringify(snapshot), inherited_event_count: cut, event_count: 0, generation: randomUUID(), lock_version: 0 })
         const token = await this.claimWriter(repo, header.id)
+        if (initialEvents.length) {
+          assertContiguous(header.id, initialEvents, 0)
+          validateStoredEvents(snapshot, [...initialEvents])
+          await repo.append(header.id, initialEvents.map(event => ({ session_id: header.id, seq: event.seq, event: JSON.stringify(event) })), initialEvents.length)
+        }
         return { header: Object.freeze(snapshot), inheritedEventCount: cut, token }
       })
     } catch (error) {
@@ -125,6 +130,9 @@ export class SessionStore {
     })
   }
   append(id: SessionId, token: string, batch: readonly SessionEvent[]): Promise<void> {
+    for (const event of batch) {
+      if (!KNOWN_SESSION_EVENT_TYPES.has(event.type)) throw new Error(`Custom SessionEvent is not supported: ${event.type}`)
+    }
     return this.db.transaction(async manager => {
       const repo = new SessionRepository(manager)
       await repo.lock(id)

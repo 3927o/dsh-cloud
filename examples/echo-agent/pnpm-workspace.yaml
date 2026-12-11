@@ -1,0 +1,2 @@
+overrides:
+  '@dsh-cloud/profile-base': file:vendor/dsh-cloud-profile-base.tgz

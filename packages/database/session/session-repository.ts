@@ -15,6 +15,9 @@ export class SessionRepository {
   }
   async release(id: string, token: string): Promise<void> { await this.manager.getRepository(WriterEntity).delete({ session_id: id, token }) }
   events(id: string) { return this.manager.getRepository(EventEntity).find({ where: { session_id: id }, order: { seq: 'ASC' } }) }
+  eventsAfter(id: string, after: number, limit = 200) {
+    return this.manager.getRepository(EventEntity).find({ where: { session_id: id, seq: MoreThan(after) }, order: { seq: 'ASC' }, take: limit })
+  }
   async append(id: string, events: EventRow[], count: number): Promise<void> {
     // Bounded chunks also stay below SQLite's parameter limit for large flushes.
     for (let offset = 0; offset < events.length; offset += 100) await this.manager.getRepository(EventEntity).insert(events.slice(offset, offset + 100))

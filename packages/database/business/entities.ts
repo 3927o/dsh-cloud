@@ -1,24 +1,29 @@
 import { EntitySchema, type EntitySchemaColumnOptions } from 'typeorm'
 import type { DatabaseConfig } from '@dsh-cloud/database-client'
 import type { RunStatus } from '@dsh-cloud/contracts'
+import { platformEntities } from './platform-entities.ts'
 
 const id: EntitySchemaColumnOptions = { type: 'varchar', length: 64, primary: true }
 const ref: EntitySchemaColumnOptions = { type: 'varchar', length: 128 }
 const integer: EntitySchemaColumnOptions = { type: 'integer', default: 0 }
-const time: EntitySchemaColumnOptions = { type: 'bigint', transformer: { to: (v: number) => v, from: (v: string | number) => Number(v) } }
+const time: EntitySchemaColumnOptions = { type: 'bigint', transformer: { to: (v: number) => v, from: (v: string | number | null) => v === null ? null : Number(v) } }
 
 export interface RunRow {
   id: string
+  agent_id: string
+  agent_version_id: string
   session_id: string
-  request_id: string
+  request_id: string | null
   input: string
-  /** JSON-encoded `RunModel`, or null to keep the session's current selection. */
-  model: string | null
+  context: string | null
+  cancel_requested: boolean
+  started_at: number | null
+  finished_at: number | null
   status: RunStatus
   error: string | null
   event_sequence: number
   owner_token: string | null
-  /** Equals `session_id` while running, else null. The unique index admits one running run per session. */
+  /** Claimed at submission, released after execution and disposal. */
   active_session: string | null
   created_at: number
   updated_at: number
@@ -27,7 +32,8 @@ export interface RunEventRow { run_id: string; sequence: number; type: string; d
 export interface OutboxRow { run_id: string; created_at: number }
 
 export const RunEntity = new EntitySchema<RunRow>({ name: 'Run', tableName: 'runs', columns: {
-  id, session_id: ref, request_id: ref, input: { type: 'text' }, model: { type: 'text', nullable: true },
+  id, agent_id: ref, agent_version_id: ref, session_id: ref, request_id: { ...ref, nullable: true }, input: { type: 'text' }, context: { type: 'text', nullable: true },
+  cancel_requested: { type: 'boolean', default: false }, started_at: { ...time, nullable: true }, finished_at: { ...time, nullable: true },
   status: { type: 'varchar', length: 16 }, error: { type: 'text', nullable: true }, event_sequence: integer,
   owner_token: { type: 'varchar', length: 64, nullable: true }, active_session: { ...ref, nullable: true, unique: true },
   created_at: time, updated_at: time,
@@ -41,7 +47,7 @@ export const OutboxEntity = new EntitySchema<OutboxRow>({ name: 'Outbox', tableN
   foreignKeys: [{ target: 'Run', columnNames: ['run_id'], referencedColumnNames: ['id'] }] })
 
 export function businessEntities(config: DatabaseConfig): EntitySchema[] {
-  return [RunEntity, RunEventEntity, OutboxEntity].map(entity => new EntitySchema({ ...entity.options, columns: Object.fromEntries(Object.entries(entity.options.columns).map(([name, column]) => [name,
+  return [...platformEntities, RunEntity, RunEventEntity, OutboxEntity].map(entity => new EntitySchema({ ...entity.options, columns: Object.fromEntries(Object.entries(entity.options.columns).map(([name, column]) => [name,
     config.type === 'mysql' && column?.type === 'text' ? { ...column, type: 'longtext' } : column,
   ])) }))
 }

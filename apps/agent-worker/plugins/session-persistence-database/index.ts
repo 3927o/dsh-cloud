@@ -1,4 +1,4 @@
-import type { Context } from '@deepseek-ai/cordis'
+import { Service, type Context } from '@deepseek-ai/cordis'
 import type { SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import {
   SessionHandleClosedError, SessionPersistence,
@@ -6,23 +6,25 @@ import {
   type SessionPersistenceCreateOptions, type SessionPersistenceOpenOptions,
   type SessionPersistenceStatOptions, type SessionPersistenceListOptions,
 } from '@deepseek-ai/dsh-session-persistence'
-import '../database-provider/index.ts'
+import { createDatabase, type DatabaseClient, type DatabaseConfig } from '@dsh-cloud/database-client'
+import { sessionModels } from '@dsh-cloud/database/session'
 import { SessionStore, WRITER_LEASE_MS } from './session-store.ts'
 import { DatabaseSessionHandle } from './session-handle.ts'
 
 /** DSH persistence plugin; Agent creation/resume uses this service unchanged. */
 export default class DatabaseSessionPersistence extends SessionPersistence {
-  static inject = ['database']
-  private readonly database: SessionStore
+  private database!: SessionStore
+  private readonly config: DatabaseConfig
+  private client?: DatabaseClient
   private readonly handles = new Set<DatabaseSessionHandle>()
   private readonly writers = new Map<SessionId, DatabaseSessionHandle>()
   private readonly heartbeat: NodeJS.Timeout
   private closing?: Promise<void>
   private readonly opening = new Set<Promise<SessionHandle>>()
 
-  constructor(ctx: Context) {
+  constructor(ctx: Context, config: { database: DatabaseConfig }) {
     super(ctx)
-    this.database = new SessionStore(ctx.database)
+    this.config = config.database
     ctx.on('session/event', (session, event) => this.writers.get(session.id)?.enqueueLive(event))
     ctx.on('session/flush', session => this.writers.get(session.id)?.flush())
     ctx.on('session/disposed', session => {
@@ -33,6 +35,11 @@ export default class DatabaseSessionPersistence extends SessionPersistence {
     }, WRITER_LEASE_MS / 3)
     this.heartbeat.unref()
     ctx.effect(() => () => this.dispose(), 'Database Session persistence')
+  }
+
+  async [Service.init](): Promise<void> {
+    this.client = await createDatabase(this.config, sessionModels(this.config))
+    this.database = new SessionStore(this.client)
   }
 
   private assertOpen(): void {
@@ -50,7 +57,7 @@ export default class DatabaseSessionPersistence extends SessionPersistence {
     return this.track(async () => {
       this.assertOpen()
       options?.signal?.throwIfAborted()
-      const { header: stored, inheritedEventCount, token } = await this.database.create(header, options?.inheritedEventCount)
+      const { header: stored, inheritedEventCount, token } = await this.database.create(header, options?.inheritedEventCount, options?.parentSource?.events)
       return this.adopt(new DatabaseSessionHandle(this.database, stored, inheritedEventCount, 'write', token, this))
     })
   }
@@ -108,6 +115,7 @@ export default class DatabaseSessionPersistence extends SessionPersistence {
       clearInterval(this.heartbeat)
       await Promise.allSettled([...this.opening])
       const results = await Promise.allSettled([...this.handles].map(handle => handle.close()))
+      await this.client?.close()
       const failures = results.filter(result => result.status === 'rejected').map(result => (result as PromiseRejectedResult).reason)
       if (failures.length) throw new AggregateError(failures, 'Session disposal failed')
     })()

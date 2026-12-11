@@ -1,20 +1,14 @@
-import { In, MoreThan, Not } from 'typeorm'
+import { In, MoreThan } from 'typeorm'
 import type { EntityManager } from '@dsh-cloud/database-client'
-import type { RunEvent, RunEventPayload, RunModel, RunSnapshot, RunStatus } from '@dsh-cloud/contracts'
+import { isTerminalRun, type RunEvent, type RunEventPayload, type RunSnapshot, type TerminalRunStatus } from '@dsh-cloud/contracts'
 import { RunEntity, RunEventEntity, type RunRow } from './entities.ts'
 
 export class RunOwnershipLostError extends Error {}
 export type TimedEvent = { event: RunEventPayload; time: number }
-
 export function toSnapshot(row: RunRow): RunSnapshot {
-  return { id: row.id, sessionId: row.session_id, status: row.status, input: row.input,
-    model: row.model ? JSON.parse(row.model) as RunModel : null, error: row.error,
-    lastEventSeq: row.event_sequence, createdAt: row.created_at, updatedAt: row.updated_at }
-}
-
-function serialize({ event, time }: TimedEvent) {
-  const { type, ...data } = event
-  return { type, data: JSON.stringify(data), time }
+  return { id: row.id, agentId: row.agent_id, agentVersionId: row.agent_version_id, sessionId: row.session_id,
+    status: row.status, input: row.input, error: row.error, lastEventSeq: row.event_sequence,
+    createdAt: row.created_at, updatedAt: row.updated_at, startedAt: row.started_at, finishedAt: row.finished_at }
 }
 
 export class RunRepository {
@@ -22,82 +16,74 @@ export class RunRepository {
   constructor(manager: EntityManager) { this.manager = manager }
   private get runs() { return this.manager.getRepository(RunEntity) }
   private get events() { return this.manager.getRepository(RunEventEntity) }
-
   find(id: string) { return this.runs.findOneBy({ id }) }
   findByRequest(sessionId: string, requestId: string) { return this.runs.findOneBy({ session_id: sessionId, request_id: requestId }) }
-
-  async create(run: { id: string; sessionId: string; requestId: string; input: string; model?: RunModel }, time = Date.now()): Promise<void> {
-    await this.runs.insert({ id: run.id, session_id: run.sessionId, request_id: run.requestId, input: run.input,
-      model: run.model ? JSON.stringify(run.model) : null, status: 'queued', error: null, event_sequence: 0,
-      owner_token: null, active_session: null, created_at: time, updated_at: time })
+  async lock(id: string) {
+    await this.runs.update({ id }, { updated_at: () => 'updated_at' })
+    return this.find(id)
   }
-
-  /** Newest first. */
-  async listBySession(sessionId: string, limit = 50): Promise<RunSnapshot[]> {
-    return (await this.runs.find({ where: { session_id: sessionId }, order: { created_at: 'DESC', id: 'DESC' }, take: limit })).map(toSnapshot)
+  async create(run: { id: string; agentId: string; agentVersionId: string; sessionId: string; requestId?: string; input: string; context?: unknown }): Promise<void> {
+    const now = Date.now()
+    await this.runs.insert({ id: run.id, agent_id: run.agentId, agent_version_id: run.agentVersionId,
+      session_id: run.sessionId, request_id: run.requestId ?? null, input: run.input, context: JSON.stringify(run.context ?? null),
+      status: 'queued', error: null, event_sequence: 0, owner_token: null, active_session: run.sessionId,
+      cancel_requested: false, started_at: null, finished_at: null, created_at: now, updated_at: now })
   }
-
-  /** A queued or running run already claims the session. */
-  hasActive(sessionId: string): Promise<boolean> {
-    return this.runs.existsBy({ session_id: sessionId, status: In(['queued', 'running']) })
-  }
-
-  /** Replay metadata plus one page of events, without reading the run's input. */
+  hasActive(sessionId: string) { return this.runs.existsBy({ active_session: sessionId }) }
   async observe(id: string, after: number) {
-    const run = await this.runs.findOne({ where: { id }, select: { id: true, status: true, event_sequence: true } })
+    const run = await this.find(id)
     if (!run) return undefined
-    const events = after < run.event_sequence ? await this.eventsAfter(id, after) : []
-    return { status: run.status, lastEventSeq: run.event_sequence, events }
+    return { status: run.status, lastEventSeq: run.event_sequence, events: await this.eventsAfter(id, after) }
   }
-
-  /** Another run of the same session currently holds the session. */
-  hasOtherRunning(id: string, sessionId: string): Promise<boolean> {
-    return this.runs.existsBy({ session_id: sessionId, status: 'running', id: Not(id) })
-  }
-
   async start(id: string, token: string): Promise<void> {
-    const row = await this.runs.findOneByOrFail({ id })
-    const result = await this.runs.update({ id, status: 'queued' }, {
-      status: 'running', owner_token: token, active_session: row.session_id, updated_at: Date.now(),
-    })
+    const result = await this.runs.update({ id, status: 'queued' }, { status: 'running', owner_token: token, started_at: Date.now(), updated_at: Date.now() })
     if (result.affected !== 1) throw new RunOwnershipLostError(`Run ${id} has already started`)
   }
-
-  /** Append events and optionally settle, only while this execution still owns the run. */
-  async commitOwned(id: string, token: string, events: TimedEvent[], settle?: { status: Exclude<RunStatus, 'queued' | 'running'>; error: string | null }): Promise<void> {
-    const row = await this.runs.findOneByOrFail({ id })
-    const result = await this.runs.update({ id, owner_token: token, status: 'running' }, {
+  async commitOwned(id: string, token: string, events: TimedEvent[], settle?: { status: TerminalRunStatus; error: string | null }): Promise<void> {
+    const row = await this.lock(id)
+    if (!row || row.status !== 'running' || row.owner_token !== token) throw new RunOwnershipLostError(`Run ${id} ownership lost`)
+    await this.runs.update({ id, owner_token: token, status: 'running' }, {
       event_sequence: row.event_sequence + events.length, updated_at: Date.now(),
-      ...(settle ? { status: settle.status, error: settle.error, active_session: null } : {}),
+      ...(settle ? { status: settle.status, error: settle.error, active_session: null, owner_token: null, finished_at: Date.now() } : {}),
     })
-    if (result.affected !== 1) throw new RunOwnershipLostError(`Run ${id} is no longer owned by this execution`)
     await this.insertEvents(id, row.event_sequence, events)
   }
-
-  /** Settle a queued or running run as failed without ownership (redelivery after a crash, delivery failure). */
   async failUnfinished(id: string, error: string): Promise<void> {
-    const row = await this.runs.findOneByOrFail({ id })
-    if (row.status !== 'queued' && row.status !== 'running') return
-    const result = await this.runs.update({ id, status: In(['queued', 'running']) }, {
-      status: 'failed', error, owner_token: null, active_session: null, event_sequence: row.event_sequence + 1, updated_at: Date.now(),
-    })
-    if (result.affected === 1) await this.insertEvents(id, row.event_sequence, [{ event: { type: 'run.failed', error }, time: Date.now() }])
+    const row = await this.lock(id)
+    if (row && !isTerminalRun(row.status)) await this.settle(row, 'failed', error)
   }
-
-  /** Replay page for SSE resumption. */
+  async cancel(id: string) {
+    const row = await this.lock(id)
+    if (!row || isTerminalRun(row.status)) return row?.status
+    if (row.status === 'queued') { await this.settle(row, 'cancelled'); return 'cancelled' as const }
+    await this.runs.update({ id, status: 'running' }, { cancel_requested: true })
+    return 'running' as const
+  }
+  private async settle(row: RunRow, status: TerminalRunStatus, error?: string) {
+    await this.runs.update({ id: row.id, status: In(['queued', 'running']) }, {
+      status, error: error ?? null, owner_token: null, active_session: null,
+      event_sequence: row.event_sequence + 1, finished_at: Date.now(), updated_at: Date.now(),
+    })
+    await this.insertEvents(row.id, row.event_sequence, [{ event: { type: `run.${status}`, data: error ? { error } : {} }, time: Date.now() }])
+  }
   async eventsAfter(id: string, after: number, limit = 200): Promise<RunEvent[]> {
     const rows = await this.events.find({ where: { run_id: id, sequence: MoreThan(after) }, order: { sequence: 'ASC' }, take: limit })
-    return rows.map(row => ({ runId: id, sequence: row.sequence, time: row.time, event: { type: row.type, ...JSON.parse(row.data) } as RunEventPayload }))
+    return rows.map(row => ({ seq: row.sequence, type: row.type, data: JSON.parse(row.data) } as RunEvent))
   }
-
-  private async insertEvents(id: string, base: number, events: TimedEvent[]): Promise<void> {
-    // Bounded chunks stay below SQLite's parameter limit for large batches.
+  async output(id: string): Promise<string> {
+    const rows = await this.events.find({ where: { run_id: id, type: 'session.event' }, order: { sequence: 'DESC' } })
+    for (const row of rows) {
+      const event = JSON.parse(row.data)
+      if (event.type === 'assistant/message') return (event.data.message?.content ?? []).filter((b: { type: string }) => b.type === 'text').map((b: { text: string }) => b.text).join('')
+    }
+    return ''
+  }
+  private async insertEvents(id: string, base: number, events: TimedEvent[]) {
     for (let offset = 0; offset < events.length; offset += 100) {
-      await this.events.insert(events.slice(offset, offset + 100).map((value, index) => ({
-        run_id: id, sequence: base + offset + index + 1, ...serialize(value),
+      await this.events.insert(events.slice(offset, offset + 100).map(({ event, time }, i) => ({
+        run_id: id, sequence: base + offset + i + 1, type: event.type, data: JSON.stringify(event.data), time,
       })))
     }
   }
 }
-
 export type { RunRow }

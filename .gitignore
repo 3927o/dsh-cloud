@@ -1,3 +1,7 @@
 node_modules/
 data/
 .env
+packages/profile-base/lib/
+artifacts/
+examples/*/vendor/
+profiles/*/vendor/

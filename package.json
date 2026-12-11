@@ -6,12 +6,10 @@
     "start:worker": "node apps/agent-worker/main.ts",
     "start:api": "node apps/api/main.ts",
     "smoke": "node scripts/smoke.ts",
-    "smoke:onboarding": "node scripts/smoke-onboarding.ts",
-    "kb:import": "node scripts/kb.ts import",
-    "kb:validate": "node scripts/kb.ts validate",
-    "kb:list": "node scripts/kb.ts list",
-    "kb:archive": "node scripts/kb.ts archive",
-    "check": "tsc -p tsconfig.json"
+    "check": "npm run build && tsc -p tsconfig.json",
+    "build": "npm run build --workspace packages/profile-base",
+    "start:supervisor": "node apps/supervisor/main.ts",
+    "profiles:prepare": "node scripts/prepare-profiles.ts"
   },
   "engines": {
     "node": ">=24"

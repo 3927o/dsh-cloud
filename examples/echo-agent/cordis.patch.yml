@@ -1,0 +1,13 @@
+- id: system-prompt
+  config:
+    includeHarnessIdentity: false
+    includeRuntimeContext: false
+    personaPrefix: You repeat what the user says.
+- insert:
+    - id: echo-llm
+      name: ./plugins/echo-llm.ts
+    - id: agent-default-model
+      name: "@deepseek-ai/dsh-agent-default-model"
+      config:
+        provider: echo
+        model: echo-1

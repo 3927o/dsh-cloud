@@ -20,8 +20,8 @@ export function databaseConfig(prefix = ''): DatabaseConfig {
 export function redisConfig() {
   return { url: process.env.REDIS_URL || 'redis://127.0.0.1:6379', queueName: process.env.REDIS_QUEUE_NAME || 'dsh-cloud-runs' }
 }
-export function profileConfig() {
-  const dir = process.env.AGENT_PROFILE_DIR
-  if (!dir) throw new Error('AGENT_PROFILE_DIR is required')
-  return { profileDir: resolve(rootDir, dir), entry: process.env.AGENT_PROFILE_ENTRY || undefined }
+export function platformConfig() {
+  const masterKey = process.env.PLATFORM_MASTER_KEY
+  if (!masterKey) throw new Error('PLATFORM_MASTER_KEY is required')
+  return { masterKey, adminKey: process.env.PLATFORM_ADMIN_KEY ?? '', artifactsDir: resolve(process.env.PROFILE_ARTIFACTS_DIR || resolve(rootDir, 'data/profiles')) }
 }

@@ -1,73 +1,19 @@
-/** Platform run protocol. Session and stream payloads are DSH-native values, passed through unchanged. */
-
-export type RunStatus = 'queued' | 'running' | 'completed' | 'failed'
-
-export function isTerminalRun(status: RunStatus): boolean {
-  return status === 'completed' || status === 'failed'
-}
-
-/** Optional per-run model route. Omitted: new sessions use the profile default, resumed sessions keep their selection. */
-export interface RunModel {
-  provider: string
-  model: string
-  reasoningEffort?: string
-}
-
-/** Redis carries identifiers; authoritative inputs and results remain in the business database. */
+/** Platform protocol; DSH session/stream payloads retain their native shapes. */
+export type RunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
+export type TerminalRunStatus = Exclude<RunStatus, 'queued' | 'running'>
+export const isTerminalRun = (status: RunStatus): status is TerminalRunStatus => !['queued', 'running'].includes(status)
 export interface RunJob { runId: string }
-
-/** What the Worker hands to the Agent runtime for one run. */
-export interface AgentExecution {
-  id: string
-  sessionId: string
-  input: string
-  model?: RunModel
-}
-
-/**
- * One persisted run event. `session.event` carries a DSH `SessionEvent`,
- * `assistant.stream` a DSH `AssistantStreamFrame`; the platform does not reshape either.
- */
+export interface AgentExecution { id: string; sessionId: string; input: string; context?: unknown }
+export interface RunRequest { input: string; context?: unknown; requestId?: string }
+export interface RunAccepted { runId: string }
 export type RunEventPayload =
-  | { type: 'run.started' }
-  | { type: 'session.event'; data: unknown }
-  | { type: 'assistant.stream'; data: unknown }
-  | { type: 'run.completed' }
-  | { type: 'run.failed'; error: string }
-
-export interface RunEvent {
-  runId: string
-  sequence: number
-  time: number
-  event: RunEventPayload
-}
-
-/** `POST /api/runs`. `requestId` stays stable across retries of the same submission. */
-export interface RunRequest {
-  sessionId: string
-  requestId: string
-  input: string
-  model?: RunModel
-}
-
-export interface RunAccepted {
-  runId: string
-  sessionId: string
-  /** False when this `requestId` was already submitted; `runId` is the original run. */
-  accepted: boolean
-}
-
+  | { type: 'run.started'; data: { runId: string; sessionId: string; agentVersionId: string } }
+  | { type: 'session.event' | 'assistant.stream'; data: unknown }
+  | { type: 'run.completed' | 'run.failed' | 'run.cancelled'; data: { error?: string } }
+export type RunEvent = RunEventPayload & { seq: number }
+export type RunStreamEvent = RunEvent
 export interface RunSnapshot {
-  id: string
-  sessionId: string
-  status: RunStatus
-  input: string
-  model: RunModel | null
-  error: string | null
-  lastEventSeq: number
-  createdAt: number
-  updatedAt: number
+  id: string; agentId: string; agentVersionId: string; sessionId: string; status: RunStatus
+  input: string; error: string | null; lastEventSeq: number; createdAt: number; updatedAt: number
+  startedAt: number | null; finishedAt: number | null
 }
-
-/** SSE frames: a snapshot to bootstrap from, then ordered events whose `id:` is `sequence`. */
-export type RunStreamEvent = { type: 'snapshot'; run: RunSnapshot } | ({ type: 'event' } & RunEvent)

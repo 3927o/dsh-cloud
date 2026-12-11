@@ -1,0 +1,29 @@
+import type { Context } from '@deepseek-ai/cordis'
+import { auditStartupEntries } from '@deepseek-ai/dsh-app-boot'
+import type { DatabaseConfig } from '@dsh-cloud/database-client'
+import type { PlatformStore } from '@dsh-cloud/platform'
+import type { DatabaseSlots } from '@dsh-cloud/profile-base'
+import DatabaseSessionPersistence from '../plugins/session-persistence-database/index.ts'
+import PlatformCredentials from '../plugins/platform-credentials.ts'
+import PlatformDatabases, { mountDatabases } from '../plugins/platform-databases.ts'
+
+export interface HostConfig { agentId: string; store: PlatformStore; sessionDatabase: DatabaseConfig; slots: DatabaseSlots }
+export async function prepareHost(ctx: Context, config: HostConfig): Promise<void> {
+  await ctx.plugin(DatabaseSessionPersistence, { database: config.sessionDatabase })
+  await ctx.plugin(PlatformCredentials, { store: config.store, agentId: config.agentId })
+  await mountDatabases(ctx, await config.store.bindings(config.agentId, config.slots))
+}
+export async function auditHost(ctx: Context): Promise<void> {
+  await auditStartupEntries(ctx, 'dsh-cloud', warning => { throw new Error(warning) })
+  for (const entry of ctx.loader.entries()) {
+    if (entry.disabled) continue
+    if (entry.fiber?.state !== 2) throw new Error(`Inactive plugin: ${entry.options.id} (${entry.options.name})`)
+    const scope = entry.fiber.ctx
+    if (!(scope.get('sessionPersistence') instanceof DatabaseSessionPersistence)
+      || !(scope.get('credentials') instanceof PlatformCredentials)
+      || !(scope.get('databases') instanceof PlatformDatabases)) throw new Error(`Profile overrides a host service: ${entry.options.id}`)
+  }
+  if (!(ctx.sessionPersistence instanceof DatabaseSessionPersistence) || !(ctx.credentials instanceof PlatformCredentials)
+    || !(ctx.databases instanceof PlatformDatabases)) throw new Error('Profile replaced a host service')
+  if (ctx.get('database' as never)) throw new Error('Profile must use declared database slots')
+}

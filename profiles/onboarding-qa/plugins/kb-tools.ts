@@ -2,43 +2,20 @@
  * Read-only, zero-cache Knowledge Base tools plugin for the Onboarding QA profile.
  *
  * Reads live from `kb_documents` and `kb_sections` on every tool call (no in-memory caching),
- * resolving database connection settings from `KB_DATABASE_*` with fallback to `DATABASE_*`.
+ * using the host-managed read-only `kb` database slot.
  * Returns complete original-document traceability in both model-facing text and `presentationMeta`.
  */
-import { existsSync } from 'node:fs'
-import { resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import Database from 'better-sqlite3'
+import type { BusinessDatabase } from '@dsh-cloud/profile-base'
 
-type KbDbConfig =
-  | { type: 'sqlite'; path: string }
-  | { type: 'postgres'; url: string; poolSize: number }
-  | { type: 'mysql'; url: string; poolSize: number }
+import type {
+  KbDocumentRow, KbSectionRow, KbSectionOutline, KbSearchHit,
+  KbDocSummary as StoredDocSummary, KbSectionDetail as StoredSectionDetail,
+} from '../kb/types.ts'
 
-interface KbDocumentRow {
-  id: string
-  title: string
-  source_type: string
-  source_url: string | null
-  owner: string | null
-  source_updated_at: string | null
-  status: string
-  created_at: number
-  updated_at: number
-}
-
-interface KbSectionRow {
-  id: string
-  doc_id: string
-  source_location: string
-  source_anchor_url: string | null
-  original_quote: string | null
-  heading: string
-  content: string
-  sort_order: number
-  updated_at: number
-}
+type KbDocSummary = Omit<StoredDocSummary, 'status' | 'createdAt' | 'updatedAt'>
+type KbSectionDetail = Omit<StoredSectionDetail, 'updatedAt'>
 
 type KbCitation = {
   docId: string
@@ -51,62 +28,6 @@ type KbCitation = {
   sourceUpdatedAt: string | null
 }
 
-interface KbSectionOutline {
-  sectionId: string
-  heading: string
-  sourceLocation: string
-  sourceAnchorUrl: string | null
-  sortOrder: number
-}
-
-interface KbDocSummary {
-  docId: string
-  docTitle: string
-  sourceType: string
-  sourceUrl: string | null
-  owner: string | null
-  sourceUpdatedAt: string | null
-  sections: KbSectionOutline[]
-}
-
-interface KbSearchHit {
-  docId: string
-  docTitle: string
-  sourceType: string
-  sourceUrl: string | null
-  owner: string | null
-  sourceUpdatedAt: string | null
-  sectionId: string
-  heading: string
-  sourceLocation: string
-  sourceAnchorUrl: string | null
-  originalQuote: string | null
-  snippet: string
-  score: number
-}
-
-interface KbSectionDetail {
-  docId: string
-  docTitle: string
-  sourceType: string
-  sourceUrl: string | null
-  owner: string | null
-  sourceUpdatedAt: string | null
-  sectionId: string
-  heading: string
-  sourceLocation: string
-  sourceAnchorUrl: string | null
-  originalQuote: string | null
-  content: string
-  sortOrder: number
-}
-
-interface RemotePoolEntry {
-  key: string
-  query: <T>(sql: string, params?: unknown[]) => Promise<T[]>
-  close: () => Promise<void>
-}
-
 const CJK_STOP_SPLIT = /(?:怎么|如何|什么|请问|一下|可以|能否|多少|哪里|哪些|是否|是不是|有什么|有没有|需要|应该|吗|呢|啊|吧|的|了|和|与|及|在|对|把)/g
 
 const NULLABLE_STRING_SCHEMA = {
@@ -117,118 +38,6 @@ interface SearchTerm {
   text: string
   weight: number
   isPrimary: boolean
-}
-
-function readEnv(name: string): string | undefined {
-  const kbValue = process.env[`KB_${name}`]?.trim()
-  if (kbValue) return kbValue
-  const fallback = process.env[name]?.trim()
-  if (fallback) return fallback
-  return undefined
-}
-
-function resolveKbDbConfig(): KbDbConfig {
-  const type = readEnv('DATABASE_TYPE') || 'sqlite'
-  if (type === 'sqlite') {
-    const rawPath = readEnv('DATABASE_PATH')
-    return { type: 'sqlite', path: resolve(rawPath || resolve(process.cwd(), 'data/dsh-cloud.sqlite')) }
-  }
-  if (type !== 'postgres' && type !== 'mysql') {
-    throw new Error(`Unsupported KB database type: ${type}`)
-  }
-  const url = readEnv('DATABASE_URL')
-  if (!url) {
-    throw new Error(`KB_DATABASE_URL or DATABASE_URL is required for ${type}`)
-  }
-  const poolSize = Math.max(1, Math.floor(Number(readEnv('DATABASE_POOL_SIZE') || 10)) || 10)
-  return { type, url, poolSize }
-}
-
-function isMissingTableError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false
-  const record = error as { code?: string; message?: string }
-  if (record.code === '42P01' || record.code === 'ER_NO_SUCH_TABLE') return true
-  const msg = String(record.message ?? '')
-  return /no such table/i.test(msg) || /doesn't exist/i.test(msg) || /does not exist/i.test(msg)
-}
-
-function createRemotePoolManager() {
-  const pools = new Map<string, Promise<RemotePoolEntry>>()
-
-  async function getPool(config: Extract<KbDbConfig, { type: 'postgres' | 'mysql' }>): Promise<RemotePoolEntry> {
-    const key = `${config.type}:${config.url}:${config.poolSize}`
-    let pending = pools.get(key)
-    if (!pending) {
-      pending = (async () => {
-        if (config.type === 'postgres') {
-          const pg = await import('pg')
-          const pool = new pg.Pool({ connectionString: config.url, max: config.poolSize })
-          return {
-            key,
-            query: async <T>(sql: string, params: unknown[] = []) => {
-              let idx = 0
-              const pgSql = sql.replace(/\?/g, () => `$${++idx}`)
-              const res = await pool.query(pgSql, params)
-              return res.rows as T[]
-            },
-            close: () => pool.end(),
-          }
-        }
-        const mysql = await import('mysql2/promise')
-        const pool = mysql.createPool({ uri: config.url, connectionLimit: config.poolSize })
-        return {
-          key,
-          query: async <T>(sql: string, params: unknown[] = []) => {
-            const [rows] = await pool.query(sql, params)
-            return rows as T[]
-          },
-          close: () => pool.end(),
-        }
-      })()
-      pools.set(key, pending)
-      pending.catch(() => {
-        if (pools.get(key) === pending) pools.delete(key)
-      })
-    }
-    return pending
-  }
-
-  async function query<T>(sql: string, params: unknown[] = []): Promise<T[]> {
-    const config = resolveKbDbConfig()
-    if (config.type === 'sqlite') {
-      if (!existsSync(config.path)) return []
-      let db: Database.Database | undefined
-      try {
-        // Short-lived direct read per tool call guarantees zero caching and zero lingering Windows file locks.
-        db = new Database(config.path, { fileMustExist: true, timeout: 5000 })
-        return db.prepare(sql).all(...params) as T[]
-      } catch (error) {
-        if (isMissingTableError(error)) return []
-        throw error
-      } finally {
-        db?.close()
-      }
-    }
-
-    const pool = await getPool(config)
-    try {
-      return await pool.query<T>(sql, params)
-    } catch (error) {
-      if (isMissingTableError(error)) return []
-      throw error
-    }
-  }
-
-  async function closeAll(): Promise<void> {
-    const entries = [...pools.values()]
-    pools.clear()
-    await Promise.allSettled(entries.map(async entryPromise => {
-      const entry = await entryPromise
-      await entry.close()
-    }))
-  }
-
-  return { query, closeAll }
 }
 
 function buildSearchTerms(query: string): { normalizedQuery: string; terms: SearchTerm[] } {
@@ -383,7 +192,7 @@ function formatTraceabilityLines(item: {
   return lines
 }
 
-function createKbTools(db: ReturnType<typeof createRemotePoolManager>) {
+function createKbTools(db: BusinessDatabase) {
   async function loadActiveDocs(): Promise<KbDocumentRow[]> {
     return db.query<KbDocumentRow>(
       `SELECT id, title, source_type, source_url, owner, source_updated_at, status, created_at, updated_at
@@ -801,7 +610,7 @@ function createKbTools(db: ReturnType<typeof createRemotePoolManager>) {
       const rows = await db.query<{
         doc_id: string
         doc_title: string
-        source_type: string
+        source_type: KbDocumentRow['source_type']
         source_url: string | null
         owner: string | null
         source_updated_at: string | null
@@ -858,11 +667,14 @@ function createKbTools(db: ReturnType<typeof createRemotePoolManager>) {
 }
 
 export const name = 'kb-tools'
-export const inject = ['tools']
+export const inject = ['tools', 'databases']
 
 export function apply(ctx: Context): void {
-  const db = createRemotePoolManager()
-  ctx.effect(() => () => db.closeAll(), 'kb-tools: close remote database pools')
+  const database = ctx.databases.get('kb')
+  const db: BusinessDatabase = { ...database, query: (sql, params) => {
+    let index = 0
+    return database.query(database.type === 'postgres' ? sql.replace(/\?/g, () => `$${++index}`) : sql, params)
+  } }
   for (const tool of createKbTools(db)) {
     ctx.tools.register(tool)
   }

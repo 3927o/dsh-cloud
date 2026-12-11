@@ -34,7 +34,6 @@ function connection(config: RedisQueueConfig, consumer: boolean): RedisOptions {
 }
 
 export class RedisQueue<T> {
-  private queue?: Queue<T, void, string, T, void, string>
   private readonly redis: Redis
   private readonly config: RedisQueueConfig
   private readonly deliveryOptions: DeliveryOptions
@@ -47,31 +46,22 @@ export class RedisQueue<T> {
     this.redis.on('error', () => {})
   }
 
-  private createQueue(): Queue<T, void, string, T, void, string> {
-    const queue = new Queue<T, void, string, T, void, string>(this.config.queueName, {
+  async publish(id: string, name: string, data: T, queueName = this.config.queueName): Promise<void> {
+    if (this.redis.status !== 'ready') throw new Error('Redis is unavailable')
+    // Queue handles are short-lived; all destinations share this publisher's Redis connection.
+    const queue = new Queue<T, void, string, T, void, string>(queueName, {
       connection: this.redis,
       defaultJobOptions: this.deliveryOptions,
     })
     // Redis emits connection errors separately; publish() owns their delivery outcome.
     queue.on('error', () => {})
-    return queue
-  }
-
-  async publish(id: string, name: string, data: T): Promise<void> {
-    if (this.redis.status !== 'ready') throw new Error('Redis is unavailable')
-    const queue = this.queue ??= this.createQueue()
     try {
       await queue.add(name, data, { jobId: id })
-    } catch (error) {
-      // A failed initialization promise is not reusable after Redis reconnects.
-      if (this.queue === queue) this.queue = undefined
-      await queue.close().catch(() => {})
-      throw error
-    }
+    } finally { await queue.close() }
   }
 
   async close(): Promise<void> {
-    try { await this.queue?.close() } finally { this.redis.disconnect() }
+    this.redis.disconnect()
   }
 }
 
@@ -121,9 +111,31 @@ export class QueueWorker<T> {
   async ready(): Promise<void> { await this.worker.waitUntilReady() }
   async start(): Promise<void> { await this.worker.run() }
 
-  async stop(): Promise<void> {
-    this.stopping.abort(new Error('Worker shutting down'))
+  async stop(graceful = false): Promise<void> {
+    if (!graceful) this.stopping.abort(new Error('Worker shutting down'))
     await this.worker.close()
     await Promise.all([...this.failures])
   }
+}
+
+/** BullMQ forbids colons in queue names. */
+export const versionQueueName = (agentId: string, versionId: string) => `agent-${agentId}-${versionId}`
+
+export class CancelChannel {
+  private readonly publisher: Redis
+  private subscriber?: Redis
+  private readonly config: RedisQueueConfig
+  constructor(config: RedisQueueConfig) {
+    this.config = config
+    this.publisher = new Redis(connection(config, false))
+    this.publisher.on('error', () => {})
+  }
+  async publish(runId: string): Promise<void> { await this.publisher.publish('dsh-cloud:cancel', runId) }
+  async subscribe(cancel: (runId: string) => void): Promise<void> {
+    this.subscriber = new Redis(connection(this.config, true))
+    this.subscriber.on('error', error => console.error('[Cancel]', error.message))
+    this.subscriber.on('message', (_channel, id) => cancel(id))
+    await this.subscriber.subscribe('dsh-cloud:cancel')
+  }
+  async close(): Promise<void> { this.subscriber?.disconnect(); this.publisher.disconnect() }
 }
