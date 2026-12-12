@@ -1,12 +1,104 @@
 # dsh-cloud
 
-DSH Profile 的运行平台。一个 Agent 可以上传多个版本；API 负责鉴权、会话、run 和事件流，Supervisor 为各版本启动独立 Worker。Worker 注入会话持久化、凭据和业务数据库，Profile 只包含 Agent 内核配置和业务插件。
+`dsh-cloud` 是面向 **DSH（DeepSeek Harness）Profile** 的多 Agent、多版本运行平台。
 
-当前精确锁定 DSH `0.2.3-alpha.3`，基础 bundle 为 `@dsh-cloud/profile-base@0.2.3-alpha.3-1`。npm 尚无正式 `0.2.3`；Cordis 使用各包实际的独立版本号。具体方案差异见 [v2 实施说明](docs/实施说明-v2.md)。
+业务方只需编写包含提示词、模型配置和业务插件的轻量 **Profile** 并打包上传；会话持久化、密钥加密管理、业务数据库连接池、任务队列、进程隔离与灰度回滚全部由平台宿主统一托管。
 
-## 运行
+> **当前版本基线**：精确锁定 DSH `0.2.3-alpha.3` 与基础底座 `@dsh-cloud/profile-base@0.2.3-alpha.3-1`（Cordis 使用各包实际独立版本号）。v2 实施细节与方案差异见 [docs/实施说明-v2.md](docs/实施说明-v2.md)。
 
-需要 Node.js 24+、pnpm（当前验证版本 12.23.0）、Redis。平台数据库支持 PostgreSQL、SQLite、MySQL；线上建议使用 PostgreSQL。本机检查使用独立临时库。
+---
+
+## 目录
+
+- [一、项目介绍](#一项目介绍)
+  - [核心能力](#核心能力)
+  - [系统架构](#系统架构)
+  - [核心概念](#核心概念)
+  - [仓库结构](#仓库结构)
+- [二、用户使用手册](#二用户使用手册)
+  - [A. 平台部署与运维](#a-平台部署与运维)
+  - [B. 开发一个 Agent Profile（无需平台源码）](#b-开发一个-agent-profile无需平台源码)
+  - [C. 平台管理手册（Admin API）](#c-平台管理手册admin-api)
+  - [D. 业务调用手册（Runtime API 与 SSE）](#d-业务调用手册runtime-api-与-sse)
+
+---
+
+## 一、项目介绍
+
+### 核心能力
+
+- **Profile 与宿主彻底解耦**：Profile 只关心 Agent 能力与业务逻辑，不接触平台密钥、不自带数据库驱动、不管理会话落盘；宿主统一注入受控的 `sessionPersistence`、`credentials` 和 `databases` 服务，并在启动时强制审计。
+- **上传即预检**：上传 `.tgz` 后自动以 `--frozen-lockfile --ignore-scripts` 安装依赖、静态校验依赖树与规则，再拉起独立隔离子进程用临时 SQLite 实跑启动审计；只有 `ready` 版本才允许激活。
+- **按版本隔离与平滑切换**：每个 `(agentId, versionId)` 运行独立 Worker 进程，版本升级或回滚时，旧版本自动排空已受理的排队/运行中任务后优雅退出，新请求立即路由至新版本。
+- **高可靠执行与流式观测**：事务 Outbox 保证提交与入队不丢任务；同会话串行互斥 + `requestId` 幂等；支持排队/运行中实时取消；SSE 支持 `Last-Event-ID` / `?after=` 断线续传。
+
+### 系统架构
+
+```mermaid
+flowchart LR
+    Caller["业务调用方 / 管理后台"] -->|HTTP / SSE| API["apps/api<br/>鉴权 · 会话 · Run · 构建预检"]
+    API -->|事务写入 runs & run_outbox| BizDB[("平台业务库<br/>PG / SQLite / MySQL")]
+    API -->|OutboxDispatcher 派发| Redis[("Redis<br/>BullMQ 版本队列 + 取消频道")]
+    API -.->|独立子进程预检| Preflight["preflight.ts<br/>临时库实跑启动审计"]
+
+    Sup["apps/supervisor<br/>1s 对账 · 退避重启 · 排空退出"] -->|轮询活跃/排空版本| BizDB
+    Sup -->|fork + IPC drain/shutdown| Worker["apps/agent-worker<br/>按 (agentId, versionId) 隔离"]
+
+    Redis -->|消费 agent-&lt;aid&gt;-&lt;vid&gt;| Worker
+    Worker -->|准入锁 · 100ms 批量事件落库| BizDB
+    Worker -->|DSH 原生会话历史| SessionDB[("DSH 会话库<br/>SESSION_DATABASE_*")]
+    Worker -->|只读/读写连接池句柄| ExtDB[("外部业务数据库<br/>按槽位声明绑定")]
+```
+
+三个核心运行时进程职责：
+
+| 进程 | 入口命令 | 职责 |
+|---|---|---|
+| **API** | `npm run start:api` | 管理接口（`/admin/*`）、调用接口（`/v1/*`）、Profile 解包安装与子进程预检、Outbox 任务派发、SSE 事件流推送。 |
+| **Supervisor** | `npm run start:supervisor` | 每秒对账平台库中需要存活的版本（已激活版本 + 仍有未终态任务的旧版本），按版本 `fork` 独立 Worker，负责指数退避重启与优雅排空（30 秒超时 `SIGKILL`）。 |
+| **Agent Worker** | 由 Supervisor 自动托管 | 清除平台敏感环境变量，通过 `bootProfile` 加载 Profile 副本并注入宿主服务，消费本版本专属 BullMQ 队列，执行 Run 并批量提交事件。`start:worker` 仅用于单版本调试。 |
+
+### 核心概念
+
+| 概念 | 说明 |
+|---|---|
+| **Agent** | 平台上的逻辑智能体实体，拥有独立 API Key、凭据空间、业务库绑定空间和当前激活版本指针。 |
+| **Profile** | 业务方开发的标准 Node/pnpm 目录，声明 `@dsh-cloud/profile-base`、`cordis.patch.yml` 和业务插件，打包为 `.tgz` 上传。 |
+| **Version** | 一次 Profile 上传对应的不可变构建产物，状态为 `building` / `ready` / `failed`；只有 `ready` 版本可激活或回滚。 |
+| **Session** | 归属于某个 Agent 的会话上下文；DSH 原生会话事件保存在会话库中，支持跨版本延续和中断恢复。 |
+| **Run** | 会话内的一次单轮执行请求，状态机为 `queued` → `running` → `completed` / `failed` / `cancelled`。 |
+| **Credential** | 按 Agent 隔离并加密存储的密钥（如 `DEEPSEEK_API_KEY`），每次解析实时读库，轮换即时生效。 |
+| **Database Slot** | Profile 声明的逻辑数据库名（如 `kb`）及只读要求，由管理员在平台侧绑定真实连接；更新绑定后需重启对应 Worker 生效。 |
+
+### 仓库结构
+
+- `apps/api`：HTTP 服务、Profile 上传构建预检、事务 Outbox 派发、SSE。
+- `apps/web` 提供 React + TypeScript 控制台，用于管理 Agent、版本和配置，以及通过 Agent Key 运行 Playground。
+- `apps/agent-worker`：宿主服务插件、DSH 运行时封装、Run 准入与事件批量提交、预检子进程。
+- `apps/supervisor`：按版本拉起、退避重启与优雅排空管理器。
+- `packages/profile-base`：可发布基础 bundle、共同启动函数 `bootProfile`、Run Context 与业务库接口类型。
+- `packages/platform`：Agent / 版本 / 凭据 / 业务库绑定管理、AES 加密、Profile 静态规则检查。
+- `packages/database` & `packages/database-client`：平台库与会话库 TypeORM 实体、v1→v2 迁移、PG/SQLite/MySQL 驱动及业务库连接生命周期。
+- `packages/queue`：BullMQ 队列发布/消费封装与 Redis 取消频道。
+- `packages/config` & `packages/contracts`：环境变量加载与跨进程契约类型。
+- `examples/echo-agent`：最小无密钥示例 Profile（内置 `echo` 模型适配器，适合联调与冒烟验证）。
+
+---
+
+## 二、用户使用手册
+
+---
+
+### A. 平台部署与运维
+
+#### 1. 环境要求
+
+- **Node.js 24+**
+- **pnpm**（已验证版本 `12.23.0`，用于安装上传的 Profile）
+- **Redis**（BullMQ 任务队列与取消通知频道）
+- **关系型数据库** 平台库和会话库支持 PostgreSQL、SQLite、MySQL。Agent 业务数据库槽位只支持 PostgreSQL 和 MySQL。
+
+#### 2. 安装、构建与自检
 
 ```sh
 npm ci
@@ -14,103 +106,217 @@ npm run build
 npm run profiles:prepare
 npm run check
 npm run smoke
-npm --prefix profiles/onboarding-qa run check
-npm --prefix profiles/onboarding-qa run smoke
 ```
 
-`profiles:prepare` 构建并打包基础 bundle，放入两个示例 Profile 的 `vendor/`，再生成/更新 pnpm lockfile。基础包尚未发布到 npm，示例用 `pnpm-workspace.yaml` 将精确版本指向随包携带的 tarball；正式发布基础包后可以移除该 override 并重建 lockfile。上传前请重新执行准备命令。上传安装始终使用 frozen lockfile、禁用生命周期脚本。
+- `npm run profiles:prepare`：打包本地 `packages/profile-base` 生成 tarball 并放入 `examples/echo-agent/vendor/`，同时更新示例的 `pnpm-lock.yaml`（待基础包发布至 npm 后可移除示例中的 override）。
+- `npm run smoke` 使用临时 SQLite，进程内直接派发 Outbox 任务，无需 Redis。覆盖多轮会话、幂等冲突、并发互斥、SSE 续传与持久化。
 
-复制 `.env.example` 为 `.env`，填写数据库、Redis 和两个平台密钥。`PLATFORM_MASTER_KEY` 是随机 32 字节的 Base64，`PLATFORM_ADMIN_KEY` 是管理接口的 Bearer token。主密钥用于解密已存凭据，重启时保持一致。
+#### 3. 环境变量配置
+
+复制 [.env.example](.env.example) 为 `.env` 并填写：
+
+| 变量名 | 必填 | 默认值 | 说明 |
+|---|---|---|---|
+| `PLATFORM_MASTER_KEY` | 是 | 无 | 随机 32 字节 Base64，用于加密/解密数据库中的凭据和业务库连接串。**重启与多实例必须保持一致**。 |
+| `PLATFORM_ADMIN_KEY` | 是 | 无 | 管理接口 `/admin/*` 的 Bearer Token。 |
+| `DATABASE_TYPE` | 否 | `sqlite` | 平台业务库类型：`sqlite` \| `postgres` \| `mysql`。 |
+| `DATABASE_PATH` | 否 | `data/dsh-cloud.sqlite` | `DATABASE_TYPE=sqlite` 时的库文件路径。 |
+| `DATABASE_URL` | PG/MySQL 必填 | 无 | PostgreSQL 或 MySQL 连接串。 |
+| `DATABASE_POOL_SIZE` | 否 | `10` | PG/MySQL 连接池大小。 |
+| `SESSION_DATABASE_*` | 否 | 继承 `DATABASE_*` | DSH 会话库独立配置（支持 `TYPE` / `PATH` / `URL` / `POOL_SIZE`），省略时与平台库共用。 |
+| `REDIS_URL` | 否 | `redis://127.0.0.1:6379` | Redis 连接地址。 |
+| `PROFILE_ARTIFACTS_DIR` | 否 | `data/profiles` | 已安装 Profile 产物存放目录。**API 与 Supervisor 必须共用同一目录**。 |
+| `WORKER_CONCURRENCY` | 否 | `3` | 单个 Worker 进程的并发 Run 数。 |
+| `WORKER_LOCK_MS` | 否 | `30000` | BullMQ 任务锁时长（毫秒）。 |
+| `HOST` / `PORT` | 否 | `0.0.0.0` / `3000` | API 监听地址与端口（`.env.example` 示例为 `127.0.0.1:3000`）。 |
+| `CORS_ORIGINS` | 否 | 空 | 允许跨域的 Origin，逗号分隔。 |
+| `DSH_CLOUD_ENV_FILE` | 否 | 项目根目录 `.env` | 可选，指定自定义环境变量文件路径。 |
+
+生成随机主密钥与管理密钥：
+
+```sh
+node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+```
+
+#### 4. 启动服务
+
+在同一主机（或共享 `PROFILE_ARTIFACTS_DIR` 的环境）分别启动 API 与 Supervisor，两者共用平台库、Redis 与部署密钥：
 
 ```sh
 npm run start:api
 npm run start:supervisor
 ```
 
-运行一个 Supervisor，它与 API 共用平台数据库、部署密钥和 Profile 文件目录。Supervisor 管理 Worker；`start:worker -- <agentId> <versionId>` 仅用于单独调试。更新数据库绑定后重启相应 Worker 生效，凭据则每次解析读库，轮换立即生效。
+- **健康检查**：`GET /health` 返回进程健康状态。
+- **单 Worker 调试**：`npm run start:worker -- <agentId> <versionId>`（生产环境由 Supervisor 自动拉起，不要手工运行）。
+- **配置生效时机**：
+  - 凭据变更/轮换：Worker 每次解析实时读库，**立即生效**；
+  - 业务库绑定变更：在 Worker 启动时建立连接池，**需重启对应 Worker 生效**。
+- **v1 数据库自动迁移**：如连接原 v1 数据库，启动前应先停止旧进程；v2 会自动迁移 schema，历史数据归入 `legacy` Agent，未完成 Run 结算为失败，原始会话完整保留。向 `legacy` 上传激活新 Profile 并签发 API Key 后可继续已有会话。新库直接初始化 v2 schema。
 
-## 上传与调用
+---
 
-管理请求带 `Authorization: Bearer <PLATFORM_ADMIN_KEY>`：
+### B. 开发一个 Agent Profile（无需平台源码）
 
-1. `POST /admin/agents`，正文 `{"name":"echo"}`，取得 Agent 的 `id`。
-2. 在 Profile 根目录打包 `package.json`、`pnpm-lock.yaml`、`cordis.patch.yml`、业务插件；示例还需 `pnpm-workspace.yaml` 和 `vendor/`。不要打包 `node_modules`。
-3. `POST /admin/agents/:id/versions`，以 `application/gzip` 发送 `.tgz`，或用 multipart 单文件上传。压缩包的根目录直接放 `package.json`，不额外套一层目录。接口等待安装、静态检查及独立进程预检，返回版本和报告。只有 `ready` 版本可激活。
-4. `POST /admin/agents/:id/versions/:vid/activate`；同一接口可回滚。需要业务库的版本必须先绑定所有声明槽位。
-5. `POST /admin/agents/:id/api-keys` 签发调用密钥，只在签发响应中返回明文。
+外部开发者不需要克隆 `dsh-cloud` 源码，只需创建一个标准 Profile 目录，打包上传即可。完整最小示例见 [examples/echo-agent/](examples/echo-agent/)。
 
-调用请求带 `Authorization: Bearer <Agent API Key>`：
+#### 1. 目录结构
 
-```http
-POST /v1/sessions
-
-{"sessionId":"..."}
+```text
+my-agent/
+├── package.json            # 声明依赖、底座 bundle、业务数据库槽位
+├── pnpm-lock.yaml          # 必须提交，平台强制 frozen-lockfile 安装
+├── pnpm-workspace.yaml     # （基础包未上 npm 时需要）指向 vendor/*.tgz
+├── vendor/
+│   └── dsh-cloud-profile-base.tgz  # （基础包未上 npm 时由平台方提供）
+├── cordis.patch.yml        # 系统提示词、模型适配器、默认模型与业务插件
+└── plugins/
+    └── my-tools.ts         # 自定义业务插件
 ```
 
-```http
-POST /v1/sessions/:sessionId/invoke
-Content-Type: application/json
+> 平台运行在 Node.js 24+ 上，支持直接运行 `.ts`（遵循原生 type-stripping 规范：相对导入带 `.ts` 后缀，避免 `enum`、`namespace` 与构造函数参数属性），也可自行编译为 `.js` 后打包。
 
-{"input":"你好","context":{"userId":"u1"},"requestId":"req-1"}
-```
-
-响应为 `{"runId":"...","status":"completed","output":"..."}`。也可用 `/runs` 异步提交，得到 `202 {runId}`，随后查询状态或连接 SSE。invoke 连接断开只停止等待，不取消已经提交的 run。
-
-| 方法 | 路径 | 用途 |
-|---|---|---|
-| POST | `/v1/sessions` | 签发所属当前 Agent 的会话 |
-| POST | `/v1/sessions/:id/runs` | 提交 run，支持 requestId 幂等 |
-| POST | `/v1/sessions/:id/invoke` | 等待结束，返回最后一条助手消息的文本 |
-| GET | `/v1/runs/:id` | 状态与时间戳 |
-| GET | `/v1/runs/:id/events` | SSE，`Last-Event-ID` 或 `?after=` 续传 |
-| POST | `/v1/runs/:id/cancel` | 取消排队或正在执行的 run |
-| GET | `/v1/sessions/:id/events` | 原生会话历史；`after` 默认 -1，`limit` 默认 200 |
-| GET | `/health` | 进程健康检查 |
-
-同一会话同时只能有一个 queued/running run；冲突返回 `409 SESSION_BUSY`。同一会话内复用 requestId 会返回原 run，input/context 不一致则 409。平台不做模型覆盖；Profile 配置默认模型，后续会话保留 DSH 的模型选择。
-
-SSE 只发事件，不发 snapshot。每帧 `id` 是 run 内从 1 开始的 `seq`，`event` 是类型，`data` 是 `{seq,type,data}`。`session.event` 和 `assistant.stream` 保留 DSH 原生形状；相邻同内容块文本增量合并，重复的持久化 stream 数组移除。15 秒心跳，终态且历史发送完后关闭连接。
-
-## 凭据与业务数据库
-
-```http
-PUT /admin/agents/:id/credentials/DEEPSEEK_API_KEY
-Content-Type: application/json
-
-{"value":"实际密钥"}
-```
-
-```http
-PUT /admin/agents/:id/databases/kb
-Content-Type: application/json
-
-{"config":{"type":"postgres","url":"postgres://user:pass@host/kb","poolSize":5},"readonly":true}
-```
-
-Profile 声明示例：
+#### 2. 编写 `package.json`
 
 ```json
 {
-  "dependencies": { "@dsh-cloud/profile-base": "0.2.3-alpha.3-1" },
-  "dsh": { "profile": { "bundles": ["@dsh-cloud/profile-base"] } },
-  "dshCloud": { "databases": { "kb": { "readonly": true } } }
+  "name": "my-agent",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@dsh-cloud/profile-base": "0.2.3-alpha.3-1",
+    "@deepseek-ai/cordis": "4.2.0-alpha.2",
+    "@deepseek-ai/dsh-tools": "0.2.3-alpha.3",
+    "@deepseek-ai/dsh-agent-default-model": "0.2.3-alpha.3",
+    "@deepseek-ai/dsh-deepseek-auth": "0.2.3-alpha.3",
+    "@deepseek-ai/dsh-llm-deepseek-api-key": "0.2.3-alpha.3"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": ["@dsh-cloud/profile-base"]
+    }
+  },
+  "dshCloud": {
+    "databases": {
+      "kb": { "readonly": true }
+    }
+  }
 }
 ```
 
-业务插件用 `inject: ['databases']` 和 `ctx.databases.get('kb')`，得到 `query` / `transaction` 接口。SQL 使用驱动原生占位符（PostgreSQL 为 `$1`，SQLite/MySQL 为 `?`），数据库连接和释放由宿主负责。声明或绑定任一侧只读即只读；只读句柄拒绝 `transaction()`，查询通过只读事务/连接执行。入职问答 Profile 已迁到 `kb` 槽位。
+若基础包尚未发布到 npm，同目录放置 `pnpm-workspace.yaml` 后运行 `pnpm install` 生成 `pnpm-lock.yaml`：
 
-凭据和数据库连接配置加密保存。删除使用对应路径的 DELETE；激活版本或仍有 queued/running 任务的旧版本所需槽位不能删除，返回 409。吊销 API key 使用 `DELETE /admin/agents/:id/api-keys`，正文 `{"keyId":"签发时返回的id"}`。`GET /admin/agents/:id/versions/:vid` 可查看构建报告，失败版本的安装目录会清理。
+```yaml
+overrides:
+  '@dsh-cloud/profile-base': file:vendor/dsh-cloud-profile-base.tgz
+```
 
-新人培训业务的表结构、草稿解析、导库命令和冒烟脚本全部在 [onboarding-qa](profiles/onboarding-qa/README.md) 内，维护工具有独立依赖和配置，不属于平台 workspace。
+#### 3. 编写 `cordis.patch.yml`
 
-## 本地启动
+`@dsh-cloud/profile-base` 已默认加载 DSH 核心组件（`timer`、`llm`、`llm-retry`、`session`、`session-projection`、`system-prompt`、`tools`、`tool-registry-native`、`agent`、`agent-loop`、`session-checkpoint-policy`、`run-context`），Profile 只需叠加业务配置：
 
-本地与 Worker 均使用基础包导出的 `bootProfile(dir, {prepare, patches, installAnchor})`。本地持久化和凭据插件通过外部调试宿主的 patches 加载，不放进上传的 Profile。仓库的 `apps/agent-worker/plugins/local-databases.ts` 可作为本地数据库 provider，其配置为 `{slot: {config, readonly}}`。
+```yaml
+- id: system-prompt
+  config:
+    includeHarnessIdentity: false
+    includeRuntimeContext: false
+    personaPrefix: 你是业务知识问答助手，请先调用工具核实后再作答。
+
+- insert:
+    - id: deepseek-auth
+      name: "@deepseek-ai/dsh-deepseek-auth"
+    - id: llm-deepseek
+      name: "@deepseek-ai/dsh-llm-deepseek-api-key"
+      config:
+        apiKeyEnv: DEEPSEEK_API_KEY   # 对应平台凭据 ref，并非读取环境变量
+        reasoningEffort: off
+        maxTokens: 8192
+    - id: agent-default-model
+      name: "@deepseek-ai/dsh-agent-default-model"
+      config:
+        provider: deepseek-official
+        model: deepseek-chat
+    - id: my-tools
+      name: ./plugins/my-tools.ts
+```
+
+#### 4. 编写业务插件（工具、业务库、凭据、Run Context）
+
+```ts
+import type { Context } from '@deepseek-ai/cordis'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import { getRunContext, type BusinessDatabase } from '@dsh-cloud/profile-base'
+
+export const name = 'my-tools'
+export const inject = ['tools', 'databases', 'credentials'] // 按实际需要声明
+
+export function apply(ctx: Context): void {
+  const kb: BusinessDatabase = ctx.databases.get('kb')
+
+  ctx.tools.register(defineTool({
+    name: 'search_docs',
+    description: '检索业务知识库',
+    parameters: {
+      keyword: { type: 'string', description: '检索关键词', required: true },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          user: { oneOf: [{ type: 'string' }, { type: 'null' }], required: true },
+          titles: { type: 'array', items: { type: 'string' }, required: true },
+        },
+      },
+      render(_args, value) {
+        return [{ type: 'text', text: JSON.stringify(value) }]
+      },
+    },
+    async execute(args, exec) {
+      // 1. 获取本次调用传入的隐藏 context（不进入模型提示词和 DSH 会话历史）
+      const runCtx = getRunContext<{ userId?: string }>(exec)
+
+      // 2. 查询业务库（PG 用 $1，MySQL 用 ?）
+      const sql = kb.type === 'postgres'
+        ? 'SELECT title FROM docs WHERE title LIKE $1 LIMIT 5'
+        : 'SELECT title FROM docs WHERE title LIKE ? LIMIT 5'
+      const rows = await kb.query<{ title: string }>(sql, [`%${args.keyword}%`])
+
+      // 3. 如需访问其他第三方密钥，统一通过 credentials 服务解析（不要读 process.env）
+      // const token = await ctx.credentials.resolve('MY_EXTERNAL_TOKEN')
+
+      return { user: runCtx?.userId ?? null, titles: rows.map(r => r.title) }
+    },
+  }))
+}
+```
+
+- **业务库绑定** 仅支持 PostgreSQL 和 MySQL。已有的 SQLite 槽位会显示为未绑定，原文件不变。请先迁移数据，再用同名槽位绑定新库。
+- **上传预检** 插件初始化时可以获取已声明的槽位。预检提供只读的 PostgreSQL 类型占位句柄，不建立业务库连接，调用 `query()` 或 `transaction()` 会报错。把业务查询放在工具执行阶段。
+- **数据库只读约束** Profile 声明或管理员绑定任一侧为 `readonly: true` 即为只读。只读句柄调用 `transaction()` 会直接报错，查询在只读事务中执行。
+- **Run Context 隔离**：`context` 仅通过进程内 `WeakMap` 绑定在当前 Agent 对象内存中，下一轮不继承，也不进入模型消息或 SSE 事件流（平台 `runs.context` 仅用于在队列调度时传递给 Worker）。
+
+#### 5. 上传校验红线（静态检查 + 预检审计）
+
+上传时必须同时通过以下约束，否则版本将标记为 `failed`：
+
+1. **版本精确锁定**：`@dsh-cloud/profile-base` 必须精确为 `0.2.3-alpha.3-1`；lockfile 中所有 `@deepseek-ai/dsh-*` 必须精确为 `0.2.3-alpha.3`；底座共享 Cordis 包精确匹配（`cordis@4.2.0-alpha.2`、`timer@1.3.0-alpha.2`、`loader/include/group@1.2.0-alpha.2`）。
+2. **禁止宿主接管的依赖**：禁止安装 `pg`、`postgres`、`mysql`、`mysql2`、`better-sqlite3`、`sqlite3`、`mariadb`、`oracledb`、`tedious`、`@libsql/client`，以及 `@deepseek-ai/dsh-session-persistence-*`、`@deepseek-ai/dsh-credentials-local`、`@deepseek-ai/dsh-database*`。
+3. **禁止本地目录链接**：`pnpm-lock.yaml` 不允许包含本地目录链接依赖（`link:`）。
+4. **禁止 YAML 引用环境变量**：任何 `.yml` / `.yaml`（除 `pnpm-lock.yaml`）中不能出现 `process.env`。
+5. **禁止覆盖宿主服务**：插件不能覆盖 `sessionPersistence`、`credentials`、`databases`，也不能挂载旧版根 `database` 服务。
+6. **无安装期脚本**：平台安装使用 `pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile`，请勿依赖需要执行 `postinstall` 的原生模块。
+
+#### 6. 本地启动与调试
+
+本地调试与线上 Worker 共用 `@dsh-cloud/profile-base` 导出的 `bootProfile(dir, { prepare, patches, installAnchor })`。请将本地持久化、凭据和数据库 provider 放在**独立于 Profile 目录之外的调试宿主**中，不要写入 Profile 的依赖或配置：
 
 ```ts
 import { bootProfile, wrapRunInput } from '@dsh-cloud/profile-base'
 
-const ctx = await bootProfile(profileDir, { patches: localHostPatches })
+const ctx = await bootProfile(profileDir, {
+  patches: localHostPatches, // 注入本地持久化/凭据/数据库插件（仓库内可参考 apps/agent-worker/plugins/local-databases.ts）
+})
 const { agent, dispose } = await ctx.agents.create({
   sessionId: 'dev-1',
   agentOptions: { provider: 'echo', model: 'echo-1' },
@@ -125,16 +331,141 @@ try {
 }
 ```
 
-工具通过 `getRunContext(exec)` 读取任意 JSON context。context 只在当前 Agent 对象的内存中生效，不进入模型、DSH 会话或事件流；平台 `runs.context` 保存提交输入用于 Worker 取任务。
+#### 7. 打包 Profile
 
-## 模块
+压缩包**根目录必须直接是 `package.json`**（不能多套一层目录），不包含 `node_modules`、`.git` 或符号链接（上限 64 MiB）：
 
-- `packages/profile-base`：可发布 bundle、共同启动函数、run context 和数据库接口类型。
-- `packages/platform`：Agent/版本/凭据/数据库绑定、加密、Profile 静态检查。
-- `packages/database*`：平台与会话存储、业务数据库连接生命周期。
-- `packages/queue`：BullMQ 队列及 Redis 取消频道。
-- `apps/api`：HTTP、Profile 构建预检、事务 outbox、SSE。
-- `apps/agent-worker`：宿主注入、DSH runtime、run 准入与事件批量提交。
-- `apps/supervisor`：按版本启动、退避重启与排空退出。
+```sh
+cd my-agent
+tar -czf ../my-agent.tgz package.json pnpm-lock.yaml pnpm-workspace.yaml vendor cordis.patch.yml plugins
+```
+（若基础包已发布至 npm，打包列表省略 `pnpm-workspace.yaml` 和 `vendor`。）
 
-原 v1 数据库会自动迁移，历史归入 `legacy` Agent，未完成 run 结算失败；原始会话和模型列保留。向 `legacy` 上传并激活新 Profile、签发 API key 后可继续已有会话。迁移时应先停止旧进程。新库直接建立 v2 schema。
+---
+
+### C. 平台管理手册（Admin API）
+
+所有 `/admin/*` 接口必须在请求头携带 `Authorization: Bearer <PLATFORM_ADMIN_KEY>`。
+
+#### Web 控制台
+
+`npm run build` 包含控制台构建，单独更新前端可用 `npm run build:web`。API 启动后访问[控制台](http://127.0.0.1:3000/console/)，填写 `PLATFORM_ADMIN_KEY`。默认连接当前站点，管理密钥仅保留在页面内存中。实际执行对话还需要 Redis 和 Supervisor。开发时可运行 `npm run dev:web`，详见[控制台使用说明](apps/web/README.md)。
+
+平台库自动升级至 v3。旧调用密钥仍然有效，但旧库只存了哈希，无法还原原文。新密钥使用 `PLATFORM_MASTER_KEY` 加密存储，有效期内管理员可反复查看、复制。吊销时清除密文。请妥善保管主密钥和管理密钥。
+
+#### 标准上线步骤
+
+```sh
+# 1. 创建 Agent，记录返回的 id (<AGENT_ID>)
+curl -X POST http://127.0.0.1:3000/admin/agents \
+  -H "Authorization: Bearer <PLATFORM_ADMIN_KEY>" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"my-agent"}'
+
+# 2. 上传 Profile .tgz（支持 application/gzip 或 multipart/form-data 单文件）
+# 接口同步执行安装、静态检查与独立子进程预检，返回版本对象与 preflightReport
+curl -X POST http://127.0.0.1:3000/admin/agents/<AGENT_ID>/versions \
+  -H "Authorization: Bearer <PLATFORM_ADMIN_KEY>" \
+  -H "Content-Type: application/gzip" \
+  --data-binary @my-agent.tgz
+
+# 3. 配置模型或业务凭据（ref 需匹配 ^[A-Za-z_][A-Za-z0-9_]*$）
+curl -X PUT http://127.0.0.1:3000/admin/agents/<AGENT_ID>/credentials/DEEPSEEK_API_KEY \
+  -H "Authorization: Bearer <PLATFORM_ADMIN_KEY>" \
+  -H "Content-Type: application/json" \
+  -d '{"value":"sk-实际密钥"}'
+
+# 4. 绑定业务数据库槽位（如 Profile 声明了 dshCloud.databases，激活前必须全部绑定）
+curl -X PUT http://127.0.0.1:3000/admin/agents/<AGENT_ID>/databases/kb \
+  -H "Authorization: Bearer <PLATFORM_ADMIN_KEY>" \
+  -H "Content-Type: application/json" \
+  -d '{"config":{"type":"postgres","url":"postgres://user:pass@host:5432/kb","poolSize":5},"readonly":true}'
+
+# 5. 激活 ready 状态的版本（同一接口也可用于回滚到历史 ready 版本）
+curl -X POST http://127.0.0.1:3000/admin/agents/<AGENT_ID>/versions/<VERSION_ID>/activate \
+  -H "Authorization: Bearer <PLATFORM_ADMIN_KEY>"
+
+# 6. 签发调用 API Key（返回 {id, key}，后续可在控制台反复复制）
+curl -X POST http://127.0.0.1:3000/admin/agents/<AGENT_ID>/api-keys \
+  -H "Authorization: Bearer <PLATFORM_ADMIN_KEY>"
+```
+
+#### 管理接口一览
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/admin/system` | Node、DSH、profile-base 版本、平台数据库类型和上传大小上限。 |
+| `GET` | `/admin/agents`、`/admin/agents/:id` | 全部 Agent 或单个详情，包含激活和排空状态、24 小时调用量、任务和配置统计。 |
+| `POST` | `/admin/agents` | 创建 Agent，正文 `{"name":"...","description":"..."}`，说明可选。 |
+| `PATCH` | `/admin/agents/:id` | 修改名称或说明，成功返回 204。 |
+| `GET` | `/admin/agents/:id/versions` | 按上传时间倒序返回版本摘要、声明的数据库、缺失槽位和可激活状态。 |
+| `POST` | `/admin/agents/:id/versions` | 上传 `.tgz` 构建并预检，变更说明可用表单字段 `summary` 或 URI 编码的请求头 `x-version-summary`，返回 `201` 版本详情（失败版本自动清理安装目录并保留报告）。 |
+| `GET` | `/admin/agents/:id/versions/:vid` | 查询版本状态与完整 `preflightReport`（含安装日志与错误原因）。 |
+| `POST` | `/admin/agents/:id/versions/:vid/activate` | 激活或回滚到指定 `ready` 版本；未绑定全量声明槽位时返回 `409`。 |
+| `GET` | `/admin/agents/:id/credentials` | 凭据名称、脱敏预览和更新时间。 |
+| `GET` | `/admin/agents/:id/databases` | 已绑定的数据库、脱敏目标、只读配置及占用版本。 |
+| `PATCH` | `/admin/agents/:id/databases/:slot` | 修改 `poolSize` 或 `readonly`，保留连接地址和密码。 |
+| `POST` | `/admin/agents/:id/databases/:slot/test` | 空请求体检查已保存连接，也可传与 PUT 相同的配置进行保存前检查。返回 `ok`、`latencyMs` 等。 |
+| `GET` | `/admin/agents/:id/api-keys` | 按签发时间倒序返回密钥。旧密钥和已吊销密钥的 `key` 为 `null`。 |
+| `PUT` | `/admin/agents/:id/credentials/:ref` | 新增/更新加密凭据，正文 `{"value":"..."}`，立即生效。 |
+| `DELETE` | `/admin/agents/:id/credentials/:ref` | 删除凭据。 |
+| `PUT` | `/admin/agents/:id/databases/:slot` | 绑定或更新业务库，`config` 包括 `type`（`postgres` 或 `mysql`）、`url` 和可选的 `poolSize`（默认 10）。 |
+| `DELETE` | `/admin/agents/:id/databases/:slot` | 删除业务库绑定；当前激活版本或仍有排队/运行中任务的旧版本占用时返回 `409`。 |
+| `POST` | `/admin/agents/:id/api-keys` | 签发调用密钥，可选正文 `{"name":"..."}`，返回 `{"id":"...","key":"dsh_..."}`。 |
+| `DELETE` | `/admin/agents/:id/api-keys` | 吊销调用密钥，正文 `{"keyId":"签发时返回的id"}`。 |
+
+---
+
+### D. 业务调用手册（Runtime API 与 SSE）
+
+所有 `/v1/*` 接口必须在请求头携带 `Authorization: Bearer <Agent API Key>`。
+
+#### 1. 快速调用示例
+
+```sh
+# 1) 创建归属于当前 Agent 的会话（无需请求体，返回 {"sessionId":"..."}）
+curl -X POST http://127.0.0.1:3000/v1/sessions \
+  -H "Authorization: Bearer <AGENT_API_KEY>"
+
+# 2) 同步调用：等待执行结束并返回最后一条助手文本
+curl -X POST http://127.0.0.1:3000/v1/sessions/<SESSION_ID>/invoke \
+  -H "Authorization: Bearer <AGENT_API_KEY>" \
+  -H "Content-Type: application/json" \
+  -d '{"input":"你好","context":{"userId":"u1"},"requestId":"req-1"}'
+# 响应: {"runId":"...","status":"completed","output":"..."}
+
+# 3) 异步提交 + SSE 流式订阅
+curl -X POST http://127.0.0.1:3000/v1/sessions/<SESSION_ID>/runs \
+  -H "Authorization: Bearer <AGENT_API_KEY>" \
+  -H "Content-Type: application/json" \
+  -d '{"input":"介绍一下公司考勤制度","context":{"userId":"u1"},"requestId":"req-2"}'
+# 响应 202: {"runId":"..."}
+
+curl -N http://127.0.0.1:3000/v1/runs/<RUN_ID>/events \
+  -H "Authorization: Bearer <AGENT_API_KEY>"
+```
+
+#### 2. 调用接口一览
+
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| `POST` | `/v1/sessions` | 签发归属于当前 Agent 的新会话，返回 `{"sessionId":"..."}`。 |
+| `POST` | `/v1/sessions/:id/runs` | 异步提交 Run，返回 `202 {"runId":"..."}`，支持 `requestId` 幂等。 |
+| `POST` | `/v1/sessions/:id/invoke` | 提交并阻塞等待至终态，返回 `{"runId","status","output","error"?}`。 |
+| `GET` | `/v1/runs/:id` | 查询 Run 状态、时间戳与最新事件序号 `lastEventSeq`。 |
+| `GET` | `/v1/runs/:id/events` | 订阅 Run 实时与历史事件流（SSE），支持 `Last-Event-ID` 或 `?after=<seq>` 续传。 |
+| `POST` | `/v1/runs/:id/cancel` | 取消排队中或执行中的 Run，返回 `{"runId","status"}`。 |
+| `GET` | `/v1/sessions/:id/events` | 查询 DSH 原生会话历史；`after` 默认 `-1`，`limit` 默认 `200`（最大 `1000`）。 |
+| `GET` | `/health` | 无需鉴权的进程健康检查。 |
+
+#### 3. 关键行为与协议约定
+
+- **会话并发控制**：同一会话同时只允许一个 `queued` / `running` 状态的 Run；并发冲突返回 `409 SESSION_BUSY`。
+- **请求幂等**：同一会话内复用相同的 `requestId` 且 `input`/`context` 一致时，直接返回原 `runId`；若 `input` 或 `context` 不一致，返回 `409 REQUEST_CONFLICT`。
+- **断连语义**：`POST /v1/sessions/:id/invoke` 客户端断开连接仅停止等待，**不会**取消已提交的 Run；如需取消请显式调用 `POST /v1/runs/:id/cancel`。
+- **模型选择**：平台不覆盖调用参数中的模型；新会话默认使用 Profile 中 `@deepseek-ai/dsh-agent-default-model` 配置的模型，后续轮次保留 DSH 会话内的模型选择。
+- **SSE 协议**：
+  - 只发送增量事件，不发送 snapshot。
+  - 每帧包含 `id: <seq>`（Run 内从 1 递增）、`event: <type>`、`data: {"seq":1,"type":"...","data":{...}}`。
+  - `session.event` 与 `assistant.stream` 保持 DSH 原生结构；相邻同内容块文本增量会自动合并，移除重复的持久化 stream 数组。
+  - 每 15 秒发送 `: heartbeat` 心跳注释；Run 进入终态且所有历史事件推送完毕后服务端主动关闭连接。
