@@ -28,24 +28,46 @@ export class PlatformStore {
     await manager.getRepository(AgentEntity).update({ id }, { name: () => 'name' })
     return this.requireAgent(id, manager)
   }
-  async createAgent(name: string) {
-    const agent = { id: randomUUID(), name, active_version_id: null, created_at: Date.now() }
+  async createAgent(name: string, description: string | null = null) {
+    const agent = { id: randomUUID(), name, description, active_version_id: null, created_at: Date.now() }
     await this.db.transaction(m => m.getRepository(AgentEntity).insert(agent))
     return agent
   }
-  async authenticate(key: string): Promise<string | undefined> {
-    const row = await this.db.read(m => m.getRepository(ApiKeyEntity).findOneBy({ key_hash: hashApiKey(key), revoked_at: IsNull() }))
-    return row?.agent_id
+  async editAgent(id: string, changes: { name?: string; description?: string | null }) {
+    await this.db.transaction(async m => {
+      await this.requireAgent(id, m)
+      await m.getRepository(AgentEntity).update({ id }, changes)
+    })
   }
-  async issueKey(agentId: string) {
+  async authenticate(key: string): Promise<string | undefined> {
+    const row = await this.db.read(m => m.getRepository(ApiKeyEntity).findOne({
+      where: { key_hash: hashApiKey(key), revoked_at: IsNull() },
+      select: { id: true, agent_id: true, last_used_at: true },
+    }))
+    if (!row) return
+    const now = Date.now()
+    if (row.last_used_at === null || now - row.last_used_at >= 60_000) {
+      await this.db.transaction(m => m.getRepository(ApiKeyEntity).update({ id: row.id, last_used_at: row.last_used_at ?? IsNull() }, { last_used_at: now }))
+    }
+    return row.agent_id
+  }
+  async issueKey(agentId: string, name: string | null = null) {
     await this.requireAgent(agentId)
     const key = `dsh_${randomBytes(32).toString('base64url')}`
     const id = randomUUID()
-    await this.db.transaction(m => m.getRepository(ApiKeyEntity).insert({ id, agent_id: agentId, key_hash: hashApiKey(key), created_at: Date.now(), revoked_at: null }))
+    await this.db.transaction(m => m.getRepository(ApiKeyEntity).insert({ id, agent_id: agentId, name, key_ciphertext: this.#secrets.encrypt(key), key_hash: hashApiKey(key), created_at: Date.now(), revoked_at: null }))
     return { id, key }
   }
+  async apiKeys(agentId: string) {
+    await this.requireAgent(agentId)
+    const rows = await this.db.read(m => m.getRepository(ApiKeyEntity).find({ where: { agent_id: agentId }, order: { created_at: 'DESC' } }))
+    return rows.map(row => ({
+      id: row.id, name: row.name, createdAt: row.created_at, lastUsedAt: row.last_used_at, revokedAt: row.revoked_at,
+      key: row.key_ciphertext && row.revoked_at === null ? this.#secrets.decrypt<string>(row.key_ciphertext) : null,
+    }))
+  }
   async revokeKey(agentId: string, id: string) {
-    await this.db.transaction(m => m.getRepository(ApiKeyEntity).update({ id, agent_id: agentId }, { revoked_at: Date.now() }))
+    await this.db.transaction(m => m.getRepository(ApiKeyEntity).update({ id, agent_id: agentId }, { revoked_at: Date.now(), key_ciphertext: null }))
   }
   async createSession(agentId: string) {
     await this.requireAgent(agentId)
@@ -57,9 +79,10 @@ export class PlatformStore {
     const find = (m: EntityManager) => m.getRepository(AgentSessionEntity).findOneBy({ id, agent_id: agentId })
     if (!await (manager ? find(manager) : this.db.read(find))) throw new PlatformError(404, 'Session not found')
   }
-  async createVersion(agentId: string, artifactPath: string, baseVersion: string) {
+  async createVersion(agentId: string, artifactPath: string, baseVersion: string, archive?: { summary?: string; size: number; sha256: string }) {
     await this.requireAgent(agentId)
     const row: VersionRow = { id: randomUUID(), agent_id: agentId, artifact_path: artifactPath, base_version: baseVersion,
+      summary: archive?.summary ?? null, archive_size: archive?.size ?? null, archive_sha256: archive?.sha256 ?? null,
       status: 'building', databases: '{}', preflight_report: null, created_at: Date.now() }
     await this.db.transaction(m => m.getRepository(VersionEntity).insert(row))
     return row
@@ -79,6 +102,14 @@ export class PlatformStore {
       if (!version) throw new PlatformError(409, 'Version is not ready')
       await this.bindings(agentId, JSON.parse(version.databases), m)
       await m.getRepository(AgentEntity).update({ id: agentId }, { active_version_id: versionId })
+    })
+  }
+  async credentials(agentId: string) {
+    await this.requireAgent(agentId)
+    const rows = await this.db.read(m => m.getRepository(CredentialEntity).findBy({ agent_id: agentId }))
+    return rows.map(row => {
+      const value = this.#secrets.decrypt<string>(row.ciphertext)
+      return { ref: row.ref, updatedAt: row.updated_at, preview: '••••' + (value.length > 8 ? value.slice(-4) : '') }
     })
   }
   async credential(agentId: string, ref: string): Promise<string | undefined> {
