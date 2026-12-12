@@ -1,14 +1,15 @@
+import { createHash } from 'node:crypto'
 import { fork, spawn } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { extract } from 'tar'
 import type { PlatformStore } from '@dsh-cloud/platform'
-import { BASE_VERSION, inspectProfile, copyProfile } from '@dsh-cloud/platform/profiles'
+import { BASE_VERSION, auditProfile, copyProfile, type ProfileCheck } from '@dsh-cloud/platform/profiles'
 import type { DatabaseSlots } from '@dsh-cloud/profile-base'
 
 export interface PreflightReport { ok: boolean; error?: string; slots?: DatabaseSlots; logs: { level: string; message: string }[] }
-function install(dir: string): Promise<string> {
+function install(dir: string): Promise<{ log: string; code: number | null }> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm', ['install', '--frozen-lockfile', '--ignore-scripts', '--ignore-pnpmfile'], {
       cwd: dir, shell: process.platform === 'win32', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
@@ -18,7 +19,7 @@ function install(dir: string): Promise<string> {
     child.stderr.on('data', chunk => { log += chunk })
     const timer = setTimeout(() => child.kill(), 300_000)
     child.once('error', error => { clearTimeout(timer); reject(error) })
-    child.once('exit', code => { clearTimeout(timer); code === 0 ? resolve(log) : reject(new Error(`Profile install failed (${code}): ${log}`)) })
+    child.once('close', code => { clearTimeout(timer); resolve({ log, code }) })
   })
 }
 
@@ -48,13 +49,16 @@ export class VersionService {
   private readonly root: string
   constructor(store: PlatformStore, root: string) { this.store = store; this.root = resolve(root) }
 
-  async upload(agentId: string, archive: Buffer) {
-    await this.store.requireAgent(agentId)
-    const row = await this.store.createVersion(agentId, '', BASE_VERSION)
+  async upload(agentId: string, archive: Buffer, summary?: string) {
+    const start = Date.now()
+    const row = await this.store.createVersion(agentId, '', BASE_VERSION, { summary, size: archive.length, sha256: createHash('sha256').update(archive).digest('hex') })
     const artifact = join(this.root, agentId, row.id)
     const staging = await mkdtemp(join(tmpdir(), 'dsh-build-'))
     let buildLog = ''
     let ready = false
+    let stage = 'unpack'
+    const checks: ProfileCheck[] = []
+    let report: PreflightReport = { ok: false, logs: [] }
     try {
       await mkdir(artifact, { recursive: true })
       const tarball = join(staging, 'profile.tgz')
@@ -64,22 +68,43 @@ export class VersionService {
         if (entry.path.split('/').some(part => ['node_modules', '.git'].includes(part))) return false
         return true
       } })
-      await readFile(join(artifact, 'package.json'))
-      await inspectProfile(artifact)
-      buildLog = await install(artifact)
+      stage = 'audit'
+      const audit = await auditProfile(artifact)
+      checks.push(...audit.checks)
+      report.slots = audit.profile?.slots
+      const boot: ProfileCheck = { id: 'ephemeral_boot', title: '隔离子进程临时库启动审计', status: 'skipped', detail: '尚未启动' }
+      checks.push(boot)
+      const failed = checks.filter(c => c.status === 'failed')
+      if (failed.length) throw new Error(failed.map(c => c.detail).join('\n'))
+      stage = 'install'
+      const installed = await install(artifact)
+      buildLog = installed.log
+      if (installed.code !== 0) throw new Error(`Profile install failed (${installed.code})`)
       const runtimeDir = join(staging, 'profile')
       await copyProfile(artifact, runtimeDir)
-      const report = await preflight(runtimeDir)
-      await this.store.updateVersion(row.id, { artifact_path: report.ok ? artifact : '', status: report.ok ? 'ready' : 'failed',
-        databases: JSON.stringify(report.slots ?? {}), preflight_report: JSON.stringify({ ...report, buildLog }) })
-      ready = report.ok
+      stage = 'boot'
+      const started = Date.now()
+      report = { ...report, ...await preflight(runtimeDir) }
+      boot.status = report.ok ? 'passed' : 'failed'
+      boot.detail = report.error ?? `隔离启动通过，未连接业务库（${Date.now() - started}ms）`
     } catch (error) {
-      await this.store.updateVersion(row.id, { artifact_path: '', status: 'failed',
-        preflight_report: JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error), buildLog }) })
+      report.error = error instanceof Error ? error.message : String(error)
+      const boot = checks.find(c => c.id === 'ephemeral_boot')
+      if (boot) {
+        boot.status = stage === 'boot' ? 'failed' : 'skipped'
+        boot.detail = stage === 'boot' ? report.error : '前置步骤失败'
+      }
+    }
+    try {
+      await this.store.updateVersion(row.id, { artifact_path: report.ok ? artifact : '', status: report.ok ? 'ready' : 'failed',
+        databases: JSON.stringify(report.slots ?? {}), preflight_report: JSON.stringify({
+          ...report, stage: report.ok ? 'ready' : stage, checks, buildLog, durationMs: Date.now() - start,
+        }) })
+      ready = report.ok
     } finally {
       await rm(staging, { recursive: true, force: true })
       if (!ready) await rm(artifact, { recursive: true, force: true })
     }
-    return this.store.version(agentId, row.id)
+    return row.id
   }
 }
