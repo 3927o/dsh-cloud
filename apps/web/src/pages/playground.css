@@ -11,15 +11,33 @@
 .chat-empty strong { font-size: 17px; font-weight: 600; color: var(--text-primary); }
 .message-list .chat-empty svg { color: var(--accent); margin-bottom: 4px; }
 .jump-latest { align-self: center; flex-shrink: 0; margin: 6px 0; }
-.msg-user { align-self: flex-end; max-width: 85%; white-space: pre-wrap; background: var(--accent-soft); padding: 10px 14px; border-radius: 14px 14px 4px 14px; }
+.msg-user { align-self: flex-end; max-width: 85%; background: var(--accent-soft); padding: 10px 14px; border-radius: 14px 14px 4px 14px; }
 .msg-assistant-wrap { display: flex; flex-direction: column; gap: 8px; }
 .msg-assistant { font-size: 14px; line-height: 1.75; }
 .msg-assistant-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--text-muted); font-size: 12px; margin-bottom: 6px; }
-.markdown > :first-child { margin-top: 0; }
-.markdown > :last-child { margin-bottom: 0; }
+.markdown-source { white-space: pre-wrap; }
+.markdown :is(h1, h2, h3, h4, h5, h6) { margin: 1em 0 .4em; font-size: 1em; line-height: 1.4; }
+.markdown h1 { font-size: 20px; }
+.markdown h2 { font-size: 17px; }
+.markdown h3 { font-size: 15px; }
+.markdown :is(p, ul, ol, blockquote, pre, hr), .markdown-table { margin: .65em 0; }
+.markdown :is(ul, ol) { padding-left: 1.6em; }
+.markdown li > :is(ul, ol) { margin-block: .2em; }
+.markdown .task-list-item { list-style: none; }
+.markdown .task-list-item input { margin: 0 2px 0 -1.6em; }
+.markdown blockquote { padding-left: 12px; border-left: 3px solid var(--accent-border); color: var(--text-secondary); }
+.markdown hr { border: 0; border-top: 1px solid var(--border-default); }
+.markdown a { text-decoration: underline; }
 .markdown pre { overflow-x: auto; background: var(--bg-shell); padding: 12px; border-radius: var(--radius-sm); }
 .markdown code { font: 13px/1.6 var(--font-mono); }
-.markdown a { text-decoration: underline; }
+.markdown :not(pre) > code { background: var(--bg-subtle); padding: 2px 5px; border-radius: var(--radius-xs); }
+.markdown-table { overflow-x: auto; }
+.markdown table { width: max-content; border-collapse: collapse; font-size: 13px; background: var(--bg-surface); }
+.markdown :is(th, td) { max-width: min(50ch, 60cqi); padding: 6px 12px; border: 1px solid var(--border-default); text-align: left; }
+.markdown th { background: var(--bg-subtle); font-weight: 600; }
+.markdown .footnotes { border-top: 1px solid var(--border-default); font-size: 13px; color: var(--text-secondary); }
+.markdown > :first-child { margin-top: 0; }
+.markdown > :last-child { margin-bottom: 0; }
 .tool-call-card { border: 1px solid var(--border-default); border-radius: var(--radius-sm); }
 .tool-call-head { padding: 9px 12px; background: var(--bg-shell); font-size: 13px; border-radius: inherit; }
 .tool-call-json { max-height: 240px; background: var(--bg-terminal); color: var(--text-on-dark); border-radius: 0 0 var(--radius-sm) var(--radius-sm); }

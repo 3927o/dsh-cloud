@@ -8,7 +8,7 @@ import { useConversation, type Frame, type Turn } from '../useConversation'
 import { CopyButton, EmptyState, Feedback, IconButton, PageHeader, short } from '../ui'
 import './playground.css'
 
-const Markdown = lazy(() => import('react-markdown'))
+const MessageMarkdown = lazy(() => import('./MessageMarkdown'))
 type Chat = ReturnType<typeof useConversation>
 
 export function Playground({ agent, visible }: { agent: Agent; visible: boolean }) {
@@ -98,9 +98,17 @@ const Messages = memo(function Messages({ turns }: { turns: Turn[] }) {
   </div>
 })
 
+const MessageText = memo(function MessageText({ text }: { text: string }) {
+  return <div className="markdown">
+    <Suspense fallback={<span className="markdown-source">{text}</span>}>
+      <MessageMarkdown>{text}</MessageMarkdown>
+    </Suspense>
+  </div>
+})
+
 const Message = memo(function Message({ turn }: { turn: Turn }) {
   return <>
-    <div className="msg-user">{turn.input}</div>
+    <div className="msg-user"><MessageText text={turn.input} /></div>
     <div className="msg-assistant-wrap">
       {turn.tools.map((tool, i) => <details className="tool-call-card" key={i}>
         <summary className="tool-call-head mono">{tool.name}</summary>
@@ -110,9 +118,7 @@ const Message = memo(function Message({ turn }: { turn: Turn }) {
         <div className="msg-assistant-meta mono"><span title={turn.id}>{short(turn.id)}</span>
           <span>{turn.duration == null ? (turn.status === 'queued' ? '排队中' : '执行中') : `首字 ${turn.firstText == null ? '—' : turn.firstText + 'ms'} · ${turn.duration}ms`}</span>
         </div>
-        <div className="markdown"><Suspense fallback={turn.text}>
-          <Markdown disallowedElements={['img']}>{turn.text}</Markdown>
-        </Suspense></div>
+        <MessageText text={turn.text} />
         {turn.status === 'failed' && <div className="error">{turn.error || '运行失败'}</div>}
         {turn.status === 'cancelled' && <div className="muted">已停止</div>}
       </div>
@@ -142,7 +148,7 @@ function Composer({ chat, send }: { chat: Chat; send: () => void }) {
       </label>
     </div>}
     <div className="composer-row">
-      <textarea rows={1} className="composer-input" aria-label="消息" placeholder="输入消息…" value={chat.input} readOnly={chat.submitting}
+      <textarea rows={1} className="composer-input" aria-label="消息" placeholder="输入消息，支持 Markdown…" value={chat.input} readOnly={chat.submitting}
         onChange={e => chat.setInput(e.target.value)} onKeyDown={e => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault()
