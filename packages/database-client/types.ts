@@ -1,8 +1,7 @@
 import type { DataSourceOptions, EntityManager, EntitySchema, QueryRunner } from 'typeorm'
 
-export type DatabaseConfig =
-  | { type: 'postgres' | 'mysql'; url: string; poolSize?: number }
-  | { type: 'sqlite'; path: string }
+export type ServerDatabaseConfig = { type: 'postgres' | 'mysql'; url: string; poolSize?: number }
+export type DatabaseConfig = ServerDatabaseConfig | { type: 'sqlite'; path: string }
 
 export interface DatabaseAccess {
   /** A consistent snapshot. The manager is valid only for this callback. */

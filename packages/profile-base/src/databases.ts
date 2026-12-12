@@ -1,9 +1,9 @@
 import type {} from '@deepseek-ai/cordis'
 
 export interface BusinessDatabase {
-  readonly type: 'sqlite' | 'postgres' | 'mysql'
+  readonly type: 'postgres' | 'mysql'
   readonly readonly: boolean
-  /** Native driver placeholders: $1 for PostgreSQL, ? for MySQL/SQLite. */
+  /** Native driver placeholders: $1 for PostgreSQL, ? for MySQL. */
   query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]>
   transaction<T>(fn: (tx: Pick<BusinessDatabase, 'query'>) => Promise<T>): Promise<T>
 }

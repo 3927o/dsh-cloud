@@ -21,8 +21,7 @@ try {
   const base = JSON.parse(await readFile(join(profileDir, 'node_modules/@dsh-cloud/profile-base/package.json'), 'utf8'))
   if (base.version !== BASE_VERSION) throw new Error(`Installed profile-base version mismatch: ${base.version}`)
   const agent = await store.createAgent('preflight')
-  for (const slot of Object.keys(slots)) await store.setDatabase(agent.id, slot, config, true)
-  runtime = new AgentRuntime({ profileDir, agentId: agent.id, store, slots, sessionDatabase: config,
+  runtime = new AgentRuntime({ profileDir, agentId: agent.id, store, slots, sessionDatabase: config, preflight: true,
     onLog: (level, message) => logs.push({ level, message }) })
   await runtime.init()
   process.send?.({ ok: true, slots, versions, logs })

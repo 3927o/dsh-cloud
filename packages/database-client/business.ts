@@ -1,17 +1,19 @@
 import 'reflect-metadata'
 import { DataSource } from 'typeorm'
-import type { DatabaseConfig } from './types.ts'
+import type { ServerDatabaseConfig } from './types.ts'
 import type { BusinessDatabase } from '@dsh-cloud/profile-base'
 import { postgres } from './drivers/postgres.ts'
 import { mysql } from './drivers/mysql.ts'
 
 /** Business connections never initialize or migrate the platform schema. */
-export async function openBusinessDatabase(config: DatabaseConfig, readonly = false): Promise<BusinessDatabase & { close(): Promise<void> }> {
-  const options = config.type === 'sqlite'
-    ? { type: 'better-sqlite3' as const, database: config.path, readonly, fileMustExist: readonly }
-    : config.type === 'postgres' ? postgres(config) : mysql(config)
+export async function openBusinessDatabase(config: ServerDatabaseConfig, readonly = false, probe = false): Promise<BusinessDatabase & { close(): Promise<void> }> {
+  const options = { postgres, mysql }[config.type](config)
+  if (probe) {
+    Object.assign(options, config.type === 'postgres'
+      ? { connectTimeoutMS: 5000, extra: { query_timeout: 5000 } }
+      : { connectTimeout: 5000 })
+  }
   const source = await new DataSource({ ...options, entities: [], synchronize: false, logging: false }).initialize()
-  let pending = Promise.resolve()
   let closing = false
   const active = new Set<Promise<unknown>>()
   async function execute<T>(fn: (query: BusinessDatabase['query']) => Promise<T>): Promise<T> {
@@ -31,8 +33,7 @@ export async function openBusinessDatabase(config: DatabaseConfig, readonly = fa
         } catch (error) { await runner.rollbackTransaction(); throw error }
       } finally { await runner.release() }
     }
-    const result = config.type === 'sqlite' ? pending.then(operation) : operation()
-    if (config.type === 'sqlite') pending = result.then(() => {}, () => {})
+    const result = operation()
     active.add(result)
     try { return await result } finally { active.delete(result) }
   }

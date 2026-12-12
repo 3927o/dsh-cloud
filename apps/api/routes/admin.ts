@@ -1,7 +1,20 @@
 import type { FastifyInstance } from 'fastify'
-import type { DatabaseConfig } from '@dsh-cloud/database-client'
+import { openBusinessDatabase, type ServerDatabaseConfig } from '@dsh-cloud/database-client'
 import { PlatformError, type PlatformStore } from '@dsh-cloud/platform'
 import type { VersionService } from '../version-service.ts'
+
+type AgentParams = { id: string }
+type SlotParams = AgentParams & { slot: string }
+type Binding = { config: ServerDatabaseConfig; readonly?: boolean }
+const poolSize = { type: 'integer', minimum: 1 }
+const binding = { type: 'object', required: ['config'], additionalProperties: false, properties: {
+  readonly: { type: 'boolean' },
+  config: { type: 'object', required: ['type', 'url'], additionalProperties: false, properties: {
+    type: { enum: ['postgres', 'mysql'] },
+    url: { type: 'string', format: 'uri', pattern: '^(postgres(ql)?|mysql)://' }, poolSize,
+  } },
+} }
+const slot = { type: 'object', properties: { slot: { type: 'string', pattern: '^[a-z][a-z0-9_-]{0,63}$' } } }
 
 export async function adminRoutes(server: FastifyInstance, { store, versions, adminKey }: { store: PlatformStore; versions: VersionService; adminKey: string }) {
   server.addHook('onRequest', async request => {
@@ -30,15 +43,32 @@ export async function adminRoutes(server: FastifyInstance, { store, versions, ad
     await store.setCredential(request.params.id, request.params.ref)
     return reply.code(204).send()
   })
-  server.put<{ Params: { id: string; slot: string }; Body: { config: DatabaseConfig; readonly?: boolean } }>('/agents/:id/databases/:slot', {
-    schema: { body: { type: 'object', required: ['config'], additionalProperties: false, properties: {
-      readonly: { type: 'boolean' }, config: { oneOf: [
-        { type: 'object', required: ['type', 'path'], additionalProperties: false, properties: { type: { const: 'sqlite' }, path: { type: 'string', minLength: 1 } } },
-        { type: 'object', required: ['type', 'url'], additionalProperties: false, properties: { type: { enum: ['postgres', 'mysql'] }, url: { type: 'string', minLength: 1 }, poolSize: { type: 'integer', minimum: 1 } } },
-      ] },
-    } } },
+  server.get<{ Params: AgentParams }>('/agents/:id/databases', request => store.databases(request.params.id))
+  server.post<{ Params: SlotParams; Body: Binding | null }>('/agents/:id/databases/:slot/test', {
+    preValidation: async request => { request.body ??= null },
+    schema: { params: slot, body: { anyOf: [{ type: 'null' }, binding] } },
+  }, async request => {
+    const { id, slot } = request.params
+    const { config, readonly = false } = request.body ?? await store.database(id, slot)
+    const start = Date.now()
+    try {
+      const db = await openBusinessDatabase(config, readonly, true)
+      try { await db.query('SELECT 1') } finally { await db.close() }
+      return { ok: true, latencyMs: Date.now() - start, type: config.type, readonly }
+    } catch {
+      return { ok: false, latencyMs: Date.now() - start, type: config.type, readonly, error: '连接失败，请检查地址、凭据和访问权限' }
+    }
+  })
+  server.patch<{ Params: SlotParams; Body: { poolSize?: number; readonly?: boolean } }>('/agents/:id/databases/:slot', {
+    schema: { params: slot, body: { type: 'object', minProperties: 1, additionalProperties: false,
+      properties: { poolSize, readonly: { type: 'boolean' } } } },
   }, async (request, reply) => {
-    if (!/^[a-z][a-z0-9_-]{0,63}$/.test(request.params.slot)) throw new PlatformError(400, 'Invalid database slot')
+    await store.editDatabase(request.params.id, request.params.slot, request.body)
+    return reply.code(204).send()
+  })
+  server.put<{ Params: SlotParams; Body: Binding }>('/agents/:id/databases/:slot', {
+    schema: { params: slot, body: binding },
+  }, async (request, reply) => {
     await store.setDatabase(request.params.id, request.params.slot, request.body.config, request.body.readonly)
     return reply.code(204).send()
   })

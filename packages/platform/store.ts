@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { In, IsNull } from 'typeorm'
-import type { DatabaseAccess, DatabaseConfig, EntityManager } from '@dsh-cloud/database-client'
+import type { DatabaseAccess, DatabaseConfig, EntityManager, ServerDatabaseConfig } from '@dsh-cloud/database-client'
 import {
   AgentEntity, VersionEntity, ApiKeyEntity, AgentSessionEntity, CredentialEntity,
   CredentialRecordEntity, AgentDatabaseEntity, RunEntity, type VersionRow,
@@ -122,7 +122,50 @@ export class PlatformStore {
       await m.getRepository(CredentialRecordEntity).delete({ agent_id: agentId, key })
     })
   }
-  async setDatabase(agentId: string, slot: string, config?: DatabaseConfig, readonly = false) {
+  private async databaseBindings(m: EntityManager, filter: { agent_id?: string; slot?: string }) {
+    const rows = await m.getRepository(AgentDatabaseEntity).findBy(filter)
+    return rows.flatMap(({ ciphertext, ...row }) => {
+      const config = this.#secrets.decrypt<DatabaseConfig>(ciphertext)
+      // 旧文件绑定视为未绑定，保留原记录，允许管理员用同名槽位重新绑定。
+      return config.type === 'sqlite' ? [] : [{ ...row, config }]
+    })
+  }
+  async boundSlots(m: EntityManager, agentId?: string) {
+    const bindings = await this.databaseBindings(m, agentId ? { agent_id: agentId } : {})
+    return bindings.map(({ agent_id, slot }) => ({ agent_id, slot }))
+  }
+  async database(agentId: string, slot: string, manager?: EntityManager) {
+    const read = (m: EntityManager) => this.databaseBindings(m, { agent_id: agentId, slot })
+    const [row] = await (manager ? read(manager) : this.db.read(read))
+    if (!row) throw new PlatformError(404, 'Database slot not found')
+    return { config: row.config, readonly: row.readonly }
+  }
+  async databases(agentId: string) {
+    return this.db.read(async m => {
+      const agent = await this.requireAgent(agentId, m)
+      const versions = (await this.workerVersions(agentId, m)).map(v => ({ id: v.id, slots: JSON.parse(v.databases) as DatabaseSlots }))
+      const active = versions.find(v => v.id === agent.active_version_id)
+      const rows = await this.databaseBindings(m, { agent_id: agentId })
+      return rows.map(({ slot, config, readonly, updated_at }) => {
+        const declaredReadonly = !!active?.slots[slot]?.readonly
+        const url = new URL(config.url)
+        const target = (url.username ? url.username + '@' : '') + url.host + url.pathname
+        return { slot, type: config.type, target, poolSize: config.poolSize ?? 10,
+          readonly, declaredReadonly, effectiveReadonly: readonly || declaredReadonly, updatedAt: updated_at,
+          inUseByVersionIds: versions.filter(v => Object.hasOwn(v.slots, slot)).map(v => v.id) }
+      })
+    })
+  }
+  async editDatabase(agentId: string, slot: string, changes: { poolSize?: number; readonly?: boolean }) {
+    await this.db.transaction(async m => {
+      await this.lockAgent(agentId, m)
+      const { config, readonly } = await this.database(agentId, slot, m)
+      if (changes.poolSize !== undefined) config.poolSize = changes.poolSize
+      await m.getRepository(AgentDatabaseEntity).update({ agent_id: agentId, slot },
+        { ciphertext: this.#secrets.encrypt(config), readonly: changes.readonly ?? readonly, updated_at: Date.now() })
+    })
+  }
+  async setDatabase(agentId: string, slot: string, config?: ServerDatabaseConfig, readonly = false) {
     await this.db.transaction(async m => {
       await this.lockAgent(agentId, m)
       const repo = m.getRepository(AgentDatabaseEntity)
@@ -137,11 +180,11 @@ export class PlatformStore {
   }
   async bindings(agentId: string, slots: DatabaseSlots, manager?: EntityManager) {
     const read = async (m: EntityManager) => {
-      const rows = await m.getRepository(AgentDatabaseEntity).findBy({ agent_id: agentId })
+      const rows = await this.databaseBindings(m, { agent_id: agentId })
       return Object.fromEntries(Object.entries(slots).map(([slot, declaration]) => {
         const row = rows.find(row => row.slot === slot)
         if (!row) throw new PlatformError(409, `Database slot is not bound: ${slot}`)
-        return [slot, { config: this.#secrets.decrypt<DatabaseConfig>(row.ciphertext), readonly: !!(declaration.readonly || row.readonly) }]
+        return [slot, { config: row.config, readonly: !!(declaration.readonly || row.readonly) }]
       }))
     }
     return manager ? read(manager) : this.db.read(read)
@@ -152,7 +195,7 @@ export class PlatformStore {
       const agents = await m.getRepository(AgentEntity).findBy(agentId ? { id: agentId } : {})
       const runs = await m.getRepository(RunEntity).find({ where: { ...(agentId ? { agent_id: agentId } : {}), status: In(['queued', 'running']) }, select: { agent_version_id: true } })
       const ids = [...new Set([...agents.flatMap(a => a.active_version_id ? [a.active_version_id] : []), ...runs.map(r => r.agent_version_id)])]
-      return ids.length ? m.getRepository(VersionEntity).findBy({ id: In(ids), status: 'ready' }) : []
+      return ids.length ? m.getRepository(VersionEntity).find({ where: { id: In(ids), status: 'ready' }, select: { id: true, agent_id: true, databases: true } }) : []
     }
     return manager ? read(manager) : this.db.read(read)
   }

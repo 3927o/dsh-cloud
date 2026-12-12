@@ -1,4 +1,4 @@
-import type { DatabaseConfig, DriverOptions } from '../types.ts'
-export function postgres(config: Extract<DatabaseConfig, { type: 'postgres' | 'mysql' }>): DriverOptions {
+import type { DriverOptions, ServerDatabaseConfig } from '../types.ts'
+export function postgres(config: ServerDatabaseConfig): DriverOptions {
   return { type: 'postgres', url: config.url, poolSize: config.poolSize ?? 10 }
 }

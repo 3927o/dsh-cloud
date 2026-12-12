@@ -1,8 +1,8 @@
 import { Service, type Context } from '@deepseek-ai/cordis'
-import { openBusinessDatabase, type DatabaseConfig } from '@dsh-cloud/database-client'
+import { openBusinessDatabase, type ServerDatabaseConfig } from '@dsh-cloud/database-client'
 import type { BusinessDatabase } from '@dsh-cloud/profile-base'
 
-export type DatabaseBindings = Record<string, { config: DatabaseConfig; readonly: boolean }>
+export type DatabaseBindings = Record<string, { config: ServerDatabaseConfig; readonly: boolean }>
 
 export default class PlatformDatabases extends Service {
   private readonly databases: Map<string, BusinessDatabase>
