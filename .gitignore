@@ -1,4 +1,5 @@
 node_modules/
+apps/web/dist/
 data/
 .env
 packages/profile-base/lib/

@@ -1,0 +1,118 @@
+/* Agent 目录 */
+.toolbar, .toolbar-tools, .status-filters { display: flex; align-items: center; gap: 12px; }
+.toolbar { justify-content: space-between; margin-bottom: 20px; border-bottom: 1px solid var(--border-default); }
+.toolbar-tools { margin-bottom: 10px; }
+.status-filters { gap: 24px; flex-wrap: wrap; }
+.filter-btn {
+  min-height: 50px;
+  margin-bottom: -1px;
+  padding: 0 1px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  white-space: nowrap;
+  transition: color var(--dur-fast), border-color var(--dur-fast);
+}
+.filter-btn[aria-pressed=true] { font-weight: 600; color: var(--accent); border-color: var(--primary); }
+.filter-btn .tab-count { padding: 1px 6px; background: var(--bg-subtle); border-radius: 6px; }
+.filter-btn[aria-pressed=true] .tab-count { background: var(--accent-soft); }
+.search-box { position: relative; display: flex; align-items: center; width: clamp(212px, 18vw, 280px); }
+.search-box svg { position: absolute; left: 12px; width: 16px; color: var(--text-muted); pointer-events: none; }
+.search-box .input { padding-left: 36px; font-size: 13px; border-color: var(--border-default); }
+.search-box .input:focus { border-color: var(--primary); }
+.agents-table { width: 100%; table-layout: fixed; border-spacing: 0; text-align: left; font-size: 13px; }
+.agents-table th { font-weight: 500; color: var(--text-secondary); font-size: 12.5px; padding: 12px; background: var(--bg-shell); }
+.agents-table td { padding: 17px 12px; border-top: 1px solid var(--border-subtle); }
+.agents-table th:first-child { border-top-left-radius: var(--radius-md); }
+.agents-table th:last-child { border-top-right-radius: var(--radius-md); }
+.agents-table :is(th, td):first-child { padding-left: 20px; }
+.agents-table :is(th, td):last-child { padding-right: 20px; text-align: right; }
+.agents-table th:nth-child(2) { width: 166px; }
+.agents-table th:nth-child(3) { width: 148px; }
+.agents-table th:nth-child(4) { width: 108px; }
+.agents-table th:nth-child(5) { width: 106px; }
+.agents-table th:last-child { width: 215px; }
+.agents-table .icon-actions { justify-content: flex-end; }
+.agents-table tbody tr { cursor: pointer; transition: background-color var(--dur-fast); }
+.agents-table tr:last-child td:first-child { border-bottom-left-radius: var(--radius-md); }
+.agents-table tr:last-child td:last-child { border-bottom-right-radius: var(--radius-md); }
+.agent-name-cell { display: flex; align-items: center; min-width: 0; gap: 12px; }
+.agent-info { min-width: 0; }
+.agent-name { display: flex; align-items: center; gap: 8px; margin-bottom: 3px; }
+.agent-name a { color: var(--text-primary); font-size: 14px; font-weight: 600; }
+.current-agent { flex-shrink: 0; color: var(--accent); font-size: 11.5px; }
+.run-counts { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px; }
+.run-counts > span { white-space: nowrap; }
+.run-counts > span:nth-child(2) { color: var(--text-muted); }
+.agents-grid { display: grid; gap: 16px; grid-template-columns: repeat(2,minmax(0,1fr)); }
+.agent-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 20px 20px 14px;
+  cursor: pointer;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  transition: border-color var(--dur-fast), box-shadow var(--dur-fast), transform var(--dur-base) var(--ease-out);
+}
+.agent-card-top, .agent-card-actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.agent-card-actions { padding-top: 12px; border-top: 1px solid var(--border-subtle); flex-wrap: wrap; }
+.agent-card-meta { display: grid; grid-template-columns: 1.35fr 1fr minmax(max-content, 1fr); gap: 10px; overflow-wrap: anywhere; }
+.agent-card-meta > :last-child { font-variant-numeric: tabular-nums; }
+.agent-card-meta .run-counts { row-gap: 2px; }
+.agent-card-meta .pill-warning { white-space: normal; text-wrap: balance; }
+.agent-card-meta .meta-cell-value { min-height: 0; }
+.agent-card-top .pill { flex-shrink: 0; }
+@media (hover: hover) and (pointer: fine) {
+  .filter-btn:hover, .agent-name a:hover { color: var(--accent); }
+  .agents-table tbody tr:hover { background: var(--bg-shell); }
+  .agent-card:hover { border-color: var(--accent-border); box-shadow: var(--shadow-sm); transform: translateY(-2px); }
+}
+@media (min-width: 1081px) and (max-width: 1240px) {
+  .agents-table th:nth-child(2) { width: 114px; }
+  .agents-table td .row, .agents-table .run-counts { flex-direction: column; align-items: flex-start; gap: 3px; }
+  .agents-table th:nth-child(3) { width: 112px; }
+  .agents-table th:nth-child(4) { width: 90px; }
+  .agents-table th:nth-child(5) { width: 94px; }
+  .agents-table th:last-child { width: 196px; }
+  .agents-table td, .agents-table th { padding-inline: 6px; }
+}
+@media (max-width: 1080px) {
+  .status-filters { gap: 16px; }
+  .agent-card { padding: 16px; }
+}
+@media (max-width: 980px) {
+  .agents-grid { grid-template-columns: minmax(0, 1fr); }
+  .toolbar { flex-direction: column-reverse; align-items: stretch; gap: 8px; margin-bottom: 16px; }
+  .toolbar-tools { margin: 0; }
+  .status-filters { justify-content: space-between; gap: 8px; }
+  .filter-btn { min-height: 46px; padding-bottom: 3px; }
+  .search-box { width: 100%; }
+}
+@media (max-width: 760px) {
+  .agent-card-meta { grid-template-columns: 1.18fr 1fr minmax(max-content, .86fr); }
+  .agent-card-actions { gap: 4px; }
+  .agent-card-actions .icon-actions { margin-left: auto; }
+  .search-box .input { font-size: 16px; }
+  .filter-btn { font-size: 13px; gap: 5px; }
+}
+@media (max-width: 530px) {
+  .agent-card-actions > .muted { font-size: 12px; }
+  .agent-card-actions .icon-actions { gap: 0; }
+  .agent-card-meta .run-counts { gap: 2px 6px; }
+  .agent-card .agent-name-cell { gap: 8px; }
+}
+@media (max-width: 370px) {
+  .filter-btn { gap: 3px; font-size: 12px; }
+  .filter-btn .tab-count { padding-inline: 3px; }
+  .agent-card { padding: 12px; }
+}
+@media (pointer: coarse) {
+  .agents-table .icon-actions { gap: 0; }
+  .agents-table th:last-child { width: 230px; }
+}

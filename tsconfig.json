@@ -10,5 +10,6 @@
     "erasableSyntaxOnly": true,
     "types": ["node"]
   },
-  "include": ["apps/**/*.ts", "packages/**/*.ts", "scripts/**/*.ts", "profiles/**/*.ts", "examples/**/*.ts"]
+  "include": ["apps/**/*.ts", "packages/**/*.ts", "scripts/**/*.ts", "profiles/**/*.ts", "examples/**/*.ts"],
+  "exclude": ["apps/web"]
 }

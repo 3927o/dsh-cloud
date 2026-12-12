@@ -1,0 +1,53 @@
+/* 控制台在内网也能使用系统字体。 */
+:root {
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC", sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --bg-canvas: #fff;
+  --bg-shell: #f7f9fc;
+  --bg-surface: #fff;
+  --bg-subtle: #f1f4f9;
+  --bg-hover: #ebeff6;
+  --bg-terminal: #111a2c;
+  --bg-terminal-header: #1a263d;
+  --border-terminal: #2a3953;
+  --border-subtle: #e9edf3;
+  --border-default: #dde3ec;
+  --border-strong: #c8d0de;
+  --text-primary: #142039;
+  --text-secondary: #42516a;
+  --text-muted: #61708a;
+  --text-placeholder: #68778f;
+  --text-on-dark: #e1eafa;
+  --text-terminal-muted: #b4c1d8;
+
+  --primary: #2354df;
+  --primary-hover: #1945c3;
+  --on-primary: #fff;
+  --accent: #1c4fcf;
+  --accent-soft: #eaf1ff;
+  --accent-border: #c2d5ff;
+  --focus-ring: 0 0 0 3px rgb(35 84 223 / 13%);
+  --success: #08744f;
+  --success-dot: #13a375;
+  --success-soft: #e5f8ef;
+  --warning: #935407;
+  --warning-dot: #df901a;
+  --warning-soft: #fff6e4;
+  --danger: #b72339;
+  --danger-soft: #fff0f1;
+  --danger-border: #f8cbcf;
+
+  --radius-xs: 5px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --shadow-xs: 0 1px 2px rgb(20 32 57 / 5%);
+  --shadow-sm: 0 3px 9px rgb(20 32 57 / 7%), 0 1px 2px rgb(20 32 57 / 5%);
+  --shadow-modal: 0 18px 60px -10px rgb(13 34 80 / 22%), 0 4px 12px rgb(13 34 80 / 7%);
+  --topbar-height: 64px;
+  --sidebar-width: 220px;
+  --content-max-width: 1320px;
+  --gutter: clamp(24px, 3.2vw, 52px);
+  --ease-out: cubic-bezier(.23, 1, .32, 1);
+  --dur-fast: 140ms;
+  --dur-base: 200ms;
+}

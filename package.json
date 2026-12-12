@@ -7,7 +7,9 @@
     "start:api": "node apps/api/main.ts",
     "smoke": "node scripts/smoke.ts",
     "check": "npm run build && tsc -p tsconfig.json",
-    "build": "npm run build --workspace packages/profile-base",
+    "build": "npm run build --workspace packages/profile-base && npm run build:web",
+    "build:web": "npm run build --workspace @dsh-cloud/web",
+    "dev:web": "npm run dev --workspace @dsh-cloud/web",
     "start:supervisor": "node apps/supervisor/main.ts",
     "profiles:prepare": "node scripts/prepare-profiles.ts"
   },
