@@ -1,13 +1,11 @@
 import { fork, type ChildProcess } from 'node:child_process'
 import { databaseConfig, loadEnvironment, platformConfig } from '@dsh-cloud/config'
-import { businessModels } from '@dsh-cloud/database'
-import { createDatabase } from '@dsh-cloud/database-client'
-import { PlatformStore, SecretBox } from '@dsh-cloud/platform'
+import { openPlatformDatabase, workerVersions } from '@dsh-cloud/database'
+import { SecretBox } from '@dsh-cloud/platform'
 
 loadEnvironment()
 const config = databaseConfig()
-const db = await createDatabase(config, businessModels(config))
-const store = new PlatformStore(db, new SecretBox(platformConfig().masterKey))
+const { db } = await openPlatformDatabase(config, new SecretBox(platformConfig().masterKey))
 interface WorkerState { child: ChildProcess; exited: Promise<void>; stopping?: Promise<void> }
 const workers = new Map<string, WorkerState>()
 const retries = new Map<string, { failures: number; after: number }>()
@@ -23,7 +21,7 @@ function stopWorker(state: WorkerState, type: 'drain' | 'shutdown') {
 }
 
 async function reconcile() {
-  const desired = new Map((await store.workerVersions()).map(row => [row.id, row]))
+  const desired = new Map((await db.read(workerVersions)).map(row => [row.id, row]))
   if (stopping) return
   for (const [id, state] of workers) {
     if (!desired.has(id)) void stopWorker(state, 'drain')

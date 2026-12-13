@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@deepseek-ai/dsh-credentials": "0.2.3-alpha.3",
     "@dsh-cloud/config": "*",
     "@dsh-cloud/contracts": "*",
     "@dsh-cloud/database": "*",
@@ -13,6 +14,7 @@
     "@fastify/multipart": "^10.1.9",
     "@fastify/static": "^8.3.0",
     "fastify": "^5.12.5",
+    "typeorm": "1.1.2",
     "tar": "^8.1.7",
     "@dsh-cloud/profile-base": "0.2.3-alpha.3-1",
     "@dsh-cloud/platform": "*"

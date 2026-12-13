@@ -1,38 +1,50 @@
 /**
  * End-to-end check without Redis: runs submitted over HTTP, drained from the outbox into the real
- * run handler and runtime, observed over SSE; everything on a throwaway SQLite file.
+ * run handler and runtime, observed over SSE; separate temporary platform and session databases.
  *   node scripts/smoke.ts [profileDir]
  */
+import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { businessModels, outboxStore, RunRepository } from '@dsh-cloud/database'
-import { createDatabase, type DatabaseConfig } from '@dsh-cloud/database-client'
-import { PlatformStore, SecretBox } from '@dsh-cloud/platform'
+import { credentialRef, credentialKey } from '@deepseek-ai/dsh-credentials'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { openPlatformDatabase, createAgent, outboxStore, RunRepository, VersionEntity } from '@dsh-cloud/database'
+import type { DatabaseConfig } from '@dsh-cloud/database-client'
+import { openSessionDatabase } from '@dsh-cloud/database/session'
+import { databaseCredential, databaseRecord, PLATFORM_OWNER, SESSION_CREDENTIAL, SecretBox } from '@dsh-cloud/platform'
 import { BASE_VERSION } from '@dsh-cloud/platform/profiles'
-import { sessionModels } from '@dsh-cloud/database/session'
-import { VersionService } from '../apps/api/version-service.ts'
+import { VersionService } from '../apps/api/services/versions.ts'
 import type { RunAccepted, RunSnapshot, RunStreamEvent } from '@dsh-cloud/contracts'
 import { AgentRunHandler } from '../apps/agent-worker/run-handler.ts'
 import { AgentRuntime } from '../apps/agent-worker/runtime/index.ts'
-import { RunService } from '../apps/api/run-service.ts'
+import { ApiKeyService } from '../apps/api/services/api-keys.ts'
+import { createSession } from '../apps/api/services/agents.ts'
+import { setCredential } from '../apps/api/services/credentials.ts'
+import { RunService } from '../apps/api/services/runs.ts'
 import { createServer } from '../apps/api/server.ts'
 
 const profileDir = resolve(process.argv[2] ?? join(import.meta.dirname, '../examples/echo-agent'))
 const dir = mkdtempSync(join(tmpdir(), 'dsh-cloud-smoke-'))
 const config: DatabaseConfig = { type: 'sqlite', path: join(dir, 'smoke.sqlite') }
-const db = await createDatabase(config, businessModels(config))
-const store = new PlatformStore(db, new SecretBox(randomBytes(32).toString('base64')))
-const agent = await store.createAgent('echo')
-const version = await store.createVersion(agent.id, profileDir, BASE_VERSION)
-await store.updateVersion(version.id, { status: 'ready' })
-await store.activate(agent.id, version.id)
-const { key } = await store.issueKey(agent.id)
+const secrets = new SecretBox(randomBytes(32).toString('base64'))
+const { db, credentials } = await openPlatformDatabase(config, secrets)
+const agent = await createAgent(db, 'echo')
+const versions = new VersionService(db, join(dir, 'profiles'))
+const version = { id: randomUUID(), agent_id: agent.id, artifact_path: profileDir, base_version: BASE_VERSION,
+  status: 'ready' as const, databases: '{}', created_at: Date.now() }
+await db.transaction(m => m.getRepository(VersionEntity).insert(version))
+await versions.activate(agent.id, version.id)
+const apiKeys = new ApiKeyService(db, secrets)
+const { key } = await apiKeys.issue(agent.id)
 const headers = { authorization: `Bearer ${key}` }
-const runtime = new AgentRuntime({ profileDir, sessionDatabase: config, store, agentId: agent.id, slots: {} })
-const sessionDb = await createDatabase(config, sessionModels(config))
-const server = await createServer({ runs: new RunService(store, async () => {}), store, sessionDb, versions: new VersionService(store, join(dir, 'profiles')), adminKey: 'smoke-admin', logger: false })
+const sessionDatabase: DatabaseConfig = { type: 'sqlite', path: join(dir, 'sessions.sqlite') }
+await db.transaction(m => credentials.put(m, { owner_id: PLATFORM_OWNER, key: SESSION_CREDENTIAL, kind: 'session-database' }, databaseRecord(sessionDatabase)))
+const runtime = new AgentRuntime({ profileDir, db, credentials, agentId: agent.id, slots: {} })
+const session = databaseCredential(await credentials.get(PLATFORM_OWNER, SESSION_CREDENTIAL))
+const sessionDb = await openSessionDatabase(session.config)
+const server = await createServer({ db, credentials, apiKeys, sessionDb, versions, runs: new RunService(db, async () => {}), adminKey: 'smoke-admin', logger: false })
 const failures: string[] = []
 const check = (ok: boolean, label: string) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${label}`); if (!ok) failures.push(label) }
 
@@ -47,7 +59,28 @@ async function observe(base: string, runId: string, lastEventId?: number) {
 }
 
 try {
+  const temporary = { type: 'sqlite' as const, path: join(dir, 'preflight.sqlite') }
+  const temporaryPlatform = await openPlatformDatabase(temporary, secrets)
+  const preflight = new AgentRuntime({ profileDir, ...temporaryPlatform, agentId: agent.id, slots: { sessions: {} }, preflight: true })
+  try {
+    await preflight.init()
+    const slot = preflight.context.databases.get('sessions')
+    await assert.rejects(slot.query('SELECT 1'), /预检期间不能访问业务数据库/)
+    check((await preflight.context.sessionPersistence.list()).length === 0, 'preflight keeps the sessions business slot separate from temporary persistence')
+  } finally { await preflight.dispose(); await temporaryPlatform.db.close() }
+
   await runtime.init()
+  assert.throws(() => runtime.context.databases.get('sessions'), /not declared/)
+  const provider = runtime.context.credentials
+  assert.deepEqual(await provider.readRecord(SESSION_CREDENTIAL), databaseRecord(sessionDatabase))
+  check(!await provider.resolve(credentialRef('sessions')), 'session database is separate from string credentials')
+  await setCredential(credentials, agent.id, 'sessions', 'profile-secret')
+  check((await provider.resolve(credentialRef('sessions')))?.value === 'profile-secret', 'same-name Profile secret is independent')
+  const grant = credentialKey('example', 'default')
+  await provider.modifyRecord(grant, async () => ({ kind: 'grant', payload: { token: 'example' } }))
+  assert.deepEqual(await provider.readRecord(grant), { kind: 'grant', payload: { token: 'example' } })
+  await provider.deleteRecord(grant)
+  assert.equal(await provider.readRecord(grant), undefined)
   const handler = new AgentRunHandler(db, runtime)
   const outbox = outboxStore(db)
   // Stand-in for Redis + QueueWorker: deliver every pending outbox entry to the handler.
@@ -58,11 +91,20 @@ try {
     }
   }
   const address = await server.listen({ host: '127.0.0.1', port: 0 })
+  const other = await createAgent(db, 'other')
+  const foreign = await createSession(db, other.id)
+  check((await fetch(`${address}/v1/sessions/${foreign.sessionId}/events`, { headers })).status === 404, 'API rejects another Agent’s session')
+  await assert.rejects(runtime.execute({ id: randomUUID(), sessionId: foreign.sessionId, input: 'x' }, new AbortController().signal, () => {}), /Session not found/)
   const { sessionId } = await (await fetch(`${address}/v1/sessions`, { method: 'POST', headers })).json() as { sessionId: string }
   const post = (body: unknown) => fetch(`${address}/v1/sessions/${sessionId}/runs`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) })
   let lastRunId = ''
 
   for (const input of ['hello', 'second turn']) {
+    if (lastRunId) {
+      await runtime.dispose()
+      await runtime.init()
+      check(!!await runtime.context.sessionPersistence.stat(SessionId(sessionId)), 'restarted Worker finds the previous turn')
+    }
     const request = { requestId: randomUUID(), input }
     const submitted = await post(request)
     const accepted = await submitted.json() as RunAccepted
@@ -104,8 +146,8 @@ try {
   check(history.events.filter(event => event.type === 'user/message').length === 2, 'session history contains both turns')
   check((await fetch(`${address}/v1/runs/${randomUUID()}`, { headers })).status === 404, 'unknown run → 404')
   check((await fetch(`${address}/v1/runs/${lastRunId}/events?after=99999`, { headers })).status === 400, 'cursor past the end → 400')
-  const stored = await runtime.context.get('sessionPersistence')!.stat(sessionId as never)
-  check((stored?.eventCount ?? 0) > 0, `session persisted in database (${stored?.eventCount} events)`)
+  const stored = await runtime.context.sessionPersistence.stat(SessionId(sessionId))
+  check(stored?.eventCount === history.events.length, `API and Worker see the same ${stored?.eventCount} events`)
 
   // v2 claims active_session at submission, so duplicate active runs fail at the database boundary.
   const blocker = randomUUID()

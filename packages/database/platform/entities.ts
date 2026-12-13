@@ -1,7 +1,7 @@
 import { EntitySchema, type EntitySchemaColumnOptions } from 'typeorm'
 import type { DatabaseConfig } from '@dsh-cloud/database-client'
 import type { RunStatus } from '@dsh-cloud/contracts'
-import { platformEntities } from './platform-entities.ts'
+import { agentEntities } from './platform-entities.ts'
 
 const id: EntitySchemaColumnOptions = { type: 'varchar', length: 64, primary: true }
 const ref: EntitySchemaColumnOptions = { type: 'varchar', length: 128 }
@@ -46,8 +46,8 @@ export const RunEventEntity = new EntitySchema<RunEventRow>({ name: 'RunEvent', 
 export const OutboxEntity = new EntitySchema<OutboxRow>({ name: 'Outbox', tableName: 'run_outbox', columns: { run_id: id, created_at: time },
   foreignKeys: [{ target: 'Run', columnNames: ['run_id'], referencedColumnNames: ['id'] }] })
 
-export function businessEntities(config: DatabaseConfig): EntitySchema[] {
-  return [...platformEntities, RunEntity, RunEventEntity, OutboxEntity].map(entity => new EntitySchema({ ...entity.options, columns: Object.fromEntries(Object.entries(entity.options.columns).map(([name, column]) => [name,
+export function platformEntities(config: DatabaseConfig): EntitySchema[] {
+  return [...agentEntities, RunEntity, RunEventEntity, OutboxEntity].map(entity => new EntitySchema({ ...entity.options, columns: Object.fromEntries(Object.entries(entity.options.columns).map(([name, column]) => [name,
     config.type === 'mysql' && column?.type === 'text' ? { ...column, type: 'longtext' } : column,
   ])) }))
 }

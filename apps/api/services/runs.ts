@@ -1,22 +1,21 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
-import { OutboxRepository, RunRepository, toSnapshot } from '@dsh-cloud/database'
+import { lockAgent, requireSession, OutboxRepository, RunRepository, toSnapshot } from '@dsh-cloud/database'
 import type { DatabaseAccess } from '@dsh-cloud/database-client'
-import { PlatformStore, PlatformError } from '@dsh-cloud/platform'
+import { PlatformError } from '@dsh-cloud/platform'
 import { isTerminalRun, type RunAccepted, type RunRequest } from '@dsh-cloud/contracts'
 
 export class RunService {
-  private readonly store: PlatformStore
   private readonly db: DatabaseAccess
   private readonly publishCancel: (id: string) => Promise<void>
-  constructor(store: PlatformStore, publishCancel: (id: string) => Promise<void>) {
-    this.store = store; this.db = store.db; this.publishCancel = publishCancel
+  constructor(db: DatabaseAccess, publishCancel: (id: string) => Promise<void>) {
+    this.db = db; this.publishCancel = publishCancel
   }
   submit(agentId: string, sessionId: string, { requestId, input, context }: RunRequest): Promise<RunAccepted> {
     return this.db.transaction(async manager => {
-      const agent = await this.store.lockAgent(agentId, manager)
-      await this.store.requireSession(agentId, sessionId, manager)
+      const agent = await lockAgent(manager, agentId)
+      await requireSession(manager, agentId, sessionId)
       const runs = new RunRepository(manager)
       const existing = requestId ? await runs.findByRequest(sessionId, requestId) : null
       if (existing) {

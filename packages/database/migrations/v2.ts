@@ -1,10 +1,10 @@
 import { Table, TableColumn, type QueryRunner } from 'typeorm'
-import { platformEntities, AgentEntity, VersionEntity, AgentSessionEntity } from '../business/platform-entities.ts'
-import { RunEntity, RunEventEntity } from '../business/entities.ts'
+import { agentEntities, AgentEntity, VersionEntity, AgentSessionEntity } from '../platform/platform-entities.ts'
+import { RunEntity, RunEventEntity } from '../platform/entities.ts'
 
 /** Preserve v1 history under an inactive legacy Agent; interrupted v1 work cannot be replayed as v2. */
 export async function migrateV2(runner: QueryRunner): Promise<void> {
-  for (const entity of platformEntities) {
+  for (const entity of agentEntities) {
     await runner.createTable(Table.create(runner.connection.getMetadata(entity), runner.connection.driver), true)
   }
   const metadata = runner.connection.getMetadata(RunEntity)

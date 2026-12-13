@@ -3,11 +3,14 @@ import { format } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { SessionId, snapshotSessionEvent, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { bootProfile, wrapRunInput } from '@dsh-cloud/profile-base'
+import { requireSession } from '@dsh-cloud/database'
+import type { DatabaseAccess } from '@dsh-cloud/database-client'
 import type { AgentExecution, TerminalRunStatus } from '@dsh-cloud/contracts'
 import type { AgentExecutor, AgentRuntimeEvent } from './events.ts'
 import { auditHost, prepareHost, type HostConfig } from './host.ts'
 
 export interface AgentRuntimeConfig extends HostConfig {
+  db: DatabaseAccess
   profileDir: string
   onLog?: (level: 'warn' | 'error', message: string) => void
 }
@@ -32,6 +35,7 @@ export class AgentRuntime implements AgentExecutor {
   }
   async execute(run: AgentExecution, signal: AbortSignal, onEvent: (event: AgentRuntimeEvent) => void): Promise<TerminalRunStatus> {
     signal.throwIfAborted()
+    await this.config.db.read(m => requireSession(m, this.config.agentId, run.sessionId))
     const id = SessionId(run.sessionId)
     const persisted = await this.ctx.sessionPersistence.stat(id)
     const defaults = this.ctx.get('agentDefaultModel') as { currentSelection(): { provider: string; model: string } } | undefined

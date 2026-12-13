@@ -4,14 +4,21 @@ import Fastify from 'fastify'
 import cors from '@fastify/cors'
 import multipart from '@fastify/multipart'
 import type { DatabaseAccess } from '@dsh-cloud/database-client'
-import type { PlatformStore } from '@dsh-cloud/platform'
-import type { RunService } from './run-service.ts'
-import type { VersionService } from './version-service.ts'
+import type { CredentialRepository } from '@dsh-cloud/database'
+import type { ApiKeyService } from './services/api-keys.ts'
+import type { RunService } from './services/runs.ts'
+import type { VersionService } from './services/versions.ts'
 import { runRoutes } from './routes/runs.ts'
 import { adminRoutes, maxUploadBytes } from './routes/admin.ts'
 
 export interface ServerOptions {
-  runs: RunService; store: PlatformStore; versions: VersionService; sessionDb: DatabaseAccess; adminKey: string
+  db: DatabaseAccess
+  credentials: CredentialRepository
+  sessionDb: DatabaseAccess
+  apiKeys: ApiKeyService
+  runs: RunService
+  versions: VersionService
+  adminKey: string
   logger?: boolean; corsOrigins?: string[]
 }
 export async function createServer({ logger = true, corsOrigins = [], ...services }: ServerOptions) {

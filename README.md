@@ -27,7 +27,7 @@
 
 ### 核心能力
 
-- **Profile 与宿主彻底解耦**：Profile 只关心 Agent 能力与业务逻辑，不接触平台密钥、不自带数据库驱动、不管理会话落盘；宿主统一注入受控的 `sessionPersistence`、`credentials` 和 `databases` 服务，并在启动时强制审计。
+- **宿主统一管理服务**　宿主为 Profile 注入 `sessionPersistence`、`credentials` 和 `databases`，并在启动时检查服务是否被覆盖。当前阶段只应运行可信 Profile，插件可以读取平台会话库连接凭据。
 - **上传即预检**：上传 `.tgz` 后自动以 `--frozen-lockfile --ignore-scripts` 安装依赖、静态校验依赖树与规则，再拉起独立隔离子进程用临时 SQLite 实跑启动审计；只有 `ready` 版本才允许激活。
 - **按版本隔离与平滑切换**：每个 `(agentId, versionId)` 运行独立 Worker 进程，版本升级或回滚时，旧版本自动排空已受理的排队/运行中任务后优雅退出，新请求立即路由至新版本。
 - **高可靠执行与流式观测**：事务 Outbox 保证提交与入队不丢任务；同会话串行互斥 + `requestId` 幂等；支持排队/运行中实时取消；SSE 支持 `Last-Event-ID` / `?after=` 断线续传。
@@ -46,7 +46,8 @@ flowchart LR
 
     Redis -->|消费 agent-&lt;aid&gt;-&lt;vid&gt;| Worker
     Worker -->|准入锁 · 100ms 批量事件落库| BizDB
-    Worker -->|DSH 原生会话历史| SessionDB[("DSH 会话库<br/>SESSION_DATABASE_*")]
+    Worker -->|DSH 原生会话历史| SessionDB[("DSH 会话库<br/>平台凭据 platform/sessions")]
+    API -->|读取历史事件| SessionDB
     Worker -->|只读/读写连接池句柄| ExtDB[("外部业务数据库<br/>按槽位声明绑定")]
 ```
 
@@ -72,13 +73,14 @@ flowchart LR
 
 ### 仓库结构
 
-- `apps/api`：HTTP 服务、Profile 上传构建预检、事务 Outbox 派发、SSE。
+- `apps/api` 提供 HTTP 和 SSE 接口。`services` 负责 Agent、版本、凭据、数据库绑定、运行及控制台业务。
 - `apps/web` 提供 React + TypeScript 控制台，用于管理 Agent、版本和配置，以及通过 Agent Key 运行 Playground。
 - `apps/agent-worker`：宿主服务插件、DSH 运行时封装、Run 准入与事件批量提交、预检子进程。
 - `apps/supervisor`：按版本拉起、退避重启与优雅排空管理器。
 - `packages/profile-base`：可发布基础 bundle、共同启动函数 `bootProfile`、Run Context 与业务库接口类型。
-- `packages/platform`：Agent / 版本 / 凭据 / 业务库绑定管理、AES 加密、Profile 静态规则检查。
-- `packages/database` & `packages/database-client`：平台库与会话库 TypeORM 实体、v1→v2 迁移、PG/SQLite/MySQL 驱动及业务库连接生命周期。
+- `packages/platform` 提供加解密、数据库凭据格式与键名规则、Profile 静态检查等共享能力。
+- `packages/database` 按 `platform` 和 `session` 组织实体与仓储，`migrations` 管理数据库升级。
+- `packages/database-client` 封装 PostgreSQL、SQLite、MySQL 驱动与连接生命周期。
 - `packages/queue`：BullMQ 队列发布/消费封装与 Redis 取消频道。
 - `packages/config` & `packages/contracts`：环境变量加载与跨进程契约类型。
 - `examples/echo-agent`：最小无密钥示例 Profile（内置 `echo` 模型适配器，适合联调与冒烟验证）。
@@ -109,7 +111,8 @@ npm run smoke
 ```
 
 - `npm run profiles:prepare`：打包本地 `packages/profile-base` 生成 tarball 并放入 `examples/echo-agent/vendor/`，同时更新示例的 `pnpm-lock.yaml`（待基础包发布至 npm 后可移除示例中的 override）。
-- `npm run smoke` 使用临时 SQLite，进程内直接派发 Outbox 任务，无需 Redis。覆盖多轮会话、幂等冲突、并发互斥、SSE 续传与持久化。
+- `node --test scripts/credentials.test.ts` 验证凭据迁移、Agent 隔离、事务更新及业务库绑定。
+- `npm run smoke` 使用独立的临时 SQLite 平台库和会话库，进程内直接派发 Outbox 任务，无需 Redis。覆盖预检隔离、Worker 重启后续聊、API 历史读取、幂等冲突、并发互斥与 SSE 续传。
 
 #### 3. 环境变量配置
 
@@ -123,7 +126,6 @@ npm run smoke
 | `DATABASE_PATH` | 否 | `data/dsh-cloud.sqlite` | `DATABASE_TYPE=sqlite` 时的库文件路径。 |
 | `DATABASE_URL` | PG/MySQL 必填 | 无 | PostgreSQL 或 MySQL 连接串。 |
 | `DATABASE_POOL_SIZE` | 否 | `10` | PG/MySQL 连接池大小。 |
-| `SESSION_DATABASE_*` | 否 | 继承 `DATABASE_*` | DSH 会话库独立配置（支持 `TYPE` / `PATH` / `URL` / `POOL_SIZE`），省略时与平台库共用。 |
 | `REDIS_URL` | 否 | `redis://127.0.0.1:6379` | Redis 连接地址。 |
 | `PROFILE_ARTIFACTS_DIR` | 否 | `data/profiles` | 已安装 Profile 产物存放目录。**API 与 Supervisor 必须共用同一目录**。 |
 | `WORKER_CONCURRENCY` | 否 | `3` | 单个 Worker 进程的并发 Run 数。 |
@@ -131,6 +133,21 @@ npm run smoke
 | `HOST` / `PORT` | 否 | `0.0.0.0` / `3000` | API 监听地址与端口（`.env.example` 示例为 `127.0.0.1:3000`）。 |
 | `CORS_ORIGINS` | 否 | 空 | 允许跨域的 Origin，逗号分隔。 |
 | `DSH_CLOUD_ENV_FILE` | 否 | 项目根目录 `.env` | 可选，指定自定义环境变量文件路径。 |
+
+**默认会话库**　平台库首次初始化时，将平台库的连接配置加密保存为 `platform/sessions`。API 和 Worker 读取同一条凭据，各自维护连接池。重启不会覆盖已有凭据。
+
+**凭据存储**　`credentials` 表以 `(owner_id, key)` 为主键。平台分类 `kind` 与 DSH 记录类型 `record_kind` 分开存储。数据库连接配置和只读标志都保存在加密的 `GrantRecord.payload` 中。
+
+| 归属 | 键示例 | kind | record_kind |
+|---|---|---|---|
+| Agent ID | `DEEPSEEK_API_KEY` | secret | 空 |
+| Agent ID | `example/auth` | 空 | api-key 或 grant |
+| Agent ID | `databases/orders` | database | grant |
+| platform | `platform/sessions` | session-database | grant |
+
+Worker 为当前 Agent 注册一个 `credentials` 服务。`resolve()` 读取字符串密钥，`readRecord()` 读取结构化记录。数据库插件用 `readRecord()` 获取连接配置。业务库键中的 `-` 和 `_` 分别编码为 `--` 和 `-u`，Profile 和管理 API 仍使用原始槽位名。
+
+持久化插件在独立 Cordis 上下文中使用 `ctx.databases.get('sessions')`。Profile 可以声明同名业务库。**这种隔离只区分连接句柄，插件仍可通过 `readRecord()` 读取平台会话库凭据和本 Agent 的数据库凭据。** 管理接口负责修改数据库绑定。
 
 生成随机主密钥与管理密钥：
 
@@ -150,9 +167,9 @@ npm run start:supervisor
 - **健康检查**：`GET /health` 返回进程健康状态。
 - **单 Worker 调试**：`npm run start:worker -- <agentId> <versionId>`（生产环境由 Supervisor 自动拉起，不要手工运行）。
 - **配置生效时机**：
-  - 凭据变更/轮换：Worker 每次解析实时读库，**立即生效**；
+  - Agent 密钥变更后，Worker 下次解析时即生效。
   - 业务库绑定变更：在 Worker 启动时建立连接池，**需重启对应 Worker 生效**。
-- **v1 数据库自动迁移**：如连接原 v1 数据库，启动前应先停止旧进程；v2 会自动迁移 schema，历史数据归入 `legacy` Agent，未完成 Run 结算为失败，原始会话完整保留。向 `legacy` 上传激活新 Profile 并签发 API Key 后可继续已有会话。新库直接初始化 v2 schema。
+- **数据库升级**　升级前停止旧进程。备份平台库并沿用原 `PLATFORM_MASTER_KEY`。v5 将旧密钥、插件记录和数据库绑定迁入 `credentials`，保留 v4 已有的会话库凭据，写入成功后移除旧表。旧记录合并时如有键冲突，需处理冲突后重试。早期仅通过环境变量配置的独立会话库不会自动接入。v1 历史数据仍归入 `legacy` Agent。
 
 ---
 

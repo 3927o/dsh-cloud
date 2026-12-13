@@ -4,10 +4,12 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./business/index.ts",
+    ".": "./platform/index.ts",
     "./session": "./session/index.ts"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-credentials": "0.2.3-alpha.3",
+    "@dsh-cloud/platform": "*",
     "@dsh-cloud/contracts": "*",
     "@dsh-cloud/database-client": "*",
     "typeorm": "1.1.2"

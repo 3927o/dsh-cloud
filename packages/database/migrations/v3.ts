@@ -1,5 +1,5 @@
 import { Table, type QueryRunner } from 'typeorm'
-import { AgentEntity, VersionEntity, ApiKeyEntity } from '../business/platform-entities.ts'
+import { AgentEntity, VersionEntity, ApiKeyEntity } from '../platform/platform-entities.ts'
 
 export async function migrateV3(runner: QueryRunner): Promise<void> {
   // v1 经 migrateV2 升级时，平台表已经按最新实体创建。

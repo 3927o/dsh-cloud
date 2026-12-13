@@ -1,10 +1,13 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { fork, spawn } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { extract } from 'tar'
-import type { PlatformStore } from '@dsh-cloud/platform'
+import { AgentEntity, VersionEntity, lockAgent, requireAgent, type VersionRow } from '@dsh-cloud/database'
+import type { DatabaseAccess } from '@dsh-cloud/database-client'
+import { PlatformError } from '@dsh-cloud/platform'
+import { boundSlots } from './databases.ts'
 import { BASE_VERSION, auditProfile, copyProfile, type ProfileCheck } from '@dsh-cloud/platform/profiles'
 import type { DatabaseSlots } from '@dsh-cloud/profile-base'
 
@@ -25,7 +28,7 @@ function install(dir: string): Promise<{ log: string; code: number | null }> {
 
 function preflight(dir: string): Promise<PreflightReport> {
   return new Promise((resolve, reject) => {
-    const child = fork(new URL('../agent-worker/preflight.ts', import.meta.url), [dir], {
+    const child = fork(new URL('../../agent-worker/preflight.ts', import.meta.url), [dir], {
       windowsHide: true, execArgv: [], stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
       // Preflight never receives production connection strings or secrets.
       env: Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(PATH|PATHEXT|SystemRoot|WINDIR|TEMP|TMP|HOME|USERPROFILE)$/i.test(key))),
@@ -45,13 +48,31 @@ function preflight(dir: string): Promise<PreflightReport> {
 }
 
 export class VersionService {
-  private readonly store: PlatformStore
+  private readonly db: DatabaseAccess
   private readonly root: string
-  constructor(store: PlatformStore, root: string) { this.store = store; this.root = resolve(root) }
+  constructor(db: DatabaseAccess, root: string) { this.db = db; this.root = resolve(root) }
+
+  async activate(agentId: string, versionId: string) {
+    await this.db.transaction(async m => {
+      await lockAgent(m, agentId)
+      const version = await m.getRepository(VersionEntity).findOneBy({ id: versionId, agent_id: agentId, status: 'ready' })
+      if (!version) throw new PlatformError(409, 'Version is not ready')
+      const bound = await boundSlots(m, agentId)
+      const missing = Object.keys(JSON.parse(version.databases)).find(slot => !bound.some(row => row.slot === slot))
+      if (missing) throw new PlatformError(409, `Database slot is not bound: ${missing}`)
+      await m.getRepository(AgentEntity).update({ id: agentId }, { active_version_id: versionId })
+    })
+  }
 
   async upload(agentId: string, archive: Buffer, summary?: string) {
     const start = Date.now()
-    const row = await this.store.createVersion(agentId, '', BASE_VERSION, { summary, size: archive.length, sha256: createHash('sha256').update(archive).digest('hex') })
+    const row: VersionRow = { id: randomUUID(), agent_id: agentId, artifact_path: '', base_version: BASE_VERSION,
+      summary: summary ?? null, archive_size: archive.length, archive_sha256: createHash('sha256').update(archive).digest('hex'),
+      status: 'building', databases: '{}', preflight_report: null, created_at: Date.now() }
+    await this.db.transaction(async m => {
+      await requireAgent(m, agentId)
+      await m.getRepository(VersionEntity).insert(row)
+    })
     const artifact = join(this.root, agentId, row.id)
     const staging = await mkdtemp(join(tmpdir(), 'dsh-build-'))
     let buildLog = ''
@@ -96,10 +117,10 @@ export class VersionService {
       }
     }
     try {
-      await this.store.updateVersion(row.id, { artifact_path: report.ok ? artifact : '', status: report.ok ? 'ready' : 'failed',
+      await this.db.transaction(m => m.getRepository(VersionEntity).update({ id: row.id }, { artifact_path: report.ok ? artifact : '', status: report.ok ? 'ready' : 'failed',
         databases: JSON.stringify(report.slots ?? {}), preflight_report: JSON.stringify({
           ...report, stage: report.ok ? 'ready' : stage, checks, buildLog, durationMs: Date.now() - start,
-        }) })
+        }) }))
       ready = report.ok
     } finally {
       await rm(staging, { recursive: true, force: true })

@@ -1,16 +1,17 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
-import type { DatabaseAccess } from '@dsh-cloud/database-client'
+import { requireSession } from '@dsh-cloud/database'
 import { SessionRepository } from '@dsh-cloud/database/session'
-import { PlatformError, type PlatformStore } from '@dsh-cloud/platform'
+import { PlatformError } from '@dsh-cloud/platform'
 import type { RunRequest } from '@dsh-cloud/contracts'
-import type { RunService } from '../run-service.ts'
+import { createSession } from '../services/agents.ts'
+import type { ServerOptions } from '../server.ts'
 import { streamRun } from './sse.ts'
 
 const inputSchema = { type: 'object', required: ['input'], additionalProperties: false,
   properties: { input: { type: 'string', minLength: 1 }, context: {}, requestId: { type: 'string', minLength: 1, maxLength: 128 } } }
 const cursorSchema = { type: 'object', properties: { after: { type: 'integer', minimum: 0 } } }
 
-export async function runRoutes(server: FastifyInstance, { runs, store, sessionDb }: { runs: RunService; store: PlatformStore; sessionDb: DatabaseAccess }) {
+export async function runRoutes(server: FastifyInstance, { runs, db, apiKeys, sessionDb }: Pick<ServerOptions, 'runs' | 'db' | 'apiKeys' | 'sessionDb'>) {
   const identities = new WeakMap<FastifyRequest, string>()
   const agentId = (request: FastifyRequest) => identities.get(request)!
   const streams = new Set<() => void>()
@@ -18,11 +19,11 @@ export async function runRoutes(server: FastifyInstance, { runs, store, sessionD
   server.addHook('preClose', async () => { for (const close of streams) close(); for (const controller of invokes) controller.abort() })
   server.addHook('onRequest', async request => {
     const key = request.headers.authorization?.replace(/^Bearer /, '')
-    const id = key ? await store.authenticate(key) : undefined
+    const id = key ? await apiKeys.authenticate(key) : undefined
     if (!id) throw new PlatformError(401, 'Invalid Agent API key')
     identities.set(request, id)
   })
-  server.post('/sessions', request => store.createSession(agentId(request)))
+  server.post('/sessions', request => createSession(db, agentId(request)))
   server.post<{ Params: { id: string }; Body: RunRequest }>('/sessions/:id/runs', { schema: { body: inputSchema } }, async (request, reply) => {
     return reply.code(202).send(await runs.submit(agentId(request), request.params.id, request.body))
   })
@@ -46,7 +47,7 @@ export async function runRoutes(server: FastifyInstance, { runs, store, sessionD
   server.get<{ Params: { id: string }; Querystring: { after?: number; limit?: number } }>('/sessions/:id/events', {
     schema: { querystring: { type: 'object', properties: { after: { type: 'integer', minimum: -1 }, limit: { type: 'integer', minimum: 1, maximum: 1000 } } } },
   }, async request => {
-    await store.requireSession(agentId(request), request.params.id)
+    await db.read(m => requireSession(m, agentId(request), request.params.id))
     const rows = await sessionDb.read(m => new SessionRepository(m).eventsAfter(request.params.id, request.query.after ?? -1, request.query.limit ?? 200))
     return { events: rows.map(row => JSON.parse(row.event)), nextAfter: rows.at(-1)?.seq ?? request.query.after ?? -1 }
   })

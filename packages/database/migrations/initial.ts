@@ -1,8 +1,17 @@
 import { Table, TableForeignKey, TableIndex, type EntitySchema, type QueryRunner } from 'typeorm'
 
-/** Versioned schema creation and explicit additive migrations; no destructive synchronization. */
-export async function initializeSchema(runner: QueryRunner, group: string, entities: EntitySchema[], migrations: ((runner: QueryRunner) => Promise<void>)[] = []): Promise<void> {
-  const target = 1 + migrations.length
+export function schemaTable(runner: QueryRunner, entity: EntitySchema) {
+  const table = Table.create(runner.connection.getMetadata(entity), runner.connection.driver)
+  // NO PAD binary collation preserves case and trailing spaces in identifiers.
+  if (runner.connection.options.type === 'mysql') {
+    for (const column of table.columns) if (['varchar', 'text', 'longtext'].includes(column.type)) column.collation = 'utf8mb4_0900_bin'
+  }
+  return table
+}
+
+/** Versioned schema creation and explicit migrations; no destructive synchronization. */
+export async function initializeSchema(runner: QueryRunner, group: string, entities: EntitySchema[], migrations: Record<number, (runner: QueryRunner) => Promise<void>> = {}): Promise<void> {
+  const target = Math.max(1, ...Object.keys(migrations).map(Number))
   await runner.createTable(new Table({ name: 'dsh_cloud_schema_versions', columns: [
     { name: 'name', type: 'varchar', length: '32', isPrimary: true },
     { name: 'version', type: 'integer' },
@@ -11,9 +20,10 @@ export async function initializeSchema(runner: QueryRunner, group: string, entit
   if (marker) {
     const version = Number(marker.version)
     if (!Number.isInteger(version) || version < 1 || version > target) throw new Error(`Unsupported ${group} schema version: ${marker.version}`)
-    for (let next = version + 1; next <= target; next++) {
-      await migrations[next - 2](runner)
-      await runner.manager.createQueryBuilder().update('dsh_cloud_schema_versions').set({ version: next }).where('name = :name', { name: group }).execute()
+    for (const [next, migrate] of Object.entries(migrations)) {
+      if (Number(next) <= version) continue
+      await migrate(runner)
+      await runner.manager.createQueryBuilder().update('dsh_cloud_schema_versions').set({ version: Number(next) }).where('name = :name', { name: group }).execute()
     }
     return
   }
@@ -25,14 +35,7 @@ export async function initializeSchema(runner: QueryRunner, group: string, entit
       throw new Error(`Legacy/incompatible table ${entity.tableName}; use a new database. Existing data was not migrated.`)
     }
   }
-  for (const entity of metadata) {
-    const table = Table.create(entity, runner.connection.driver)
-    // NO PAD binary collation preserves case and trailing spaces in identifiers.
-    if (runner.connection.options.type === 'mysql') {
-      for (const column of table.columns) if (['varchar', 'text', 'longtext'].includes(column.type)) column.collation = 'utf8mb4_0900_bin'
-    }
-    await runner.createTable(table, true, false, false)
-  }
+  for (const entity of entities) await runner.createTable(schemaTable(runner, entity), true, false, false)
   for (const entity of metadata) {
     const table = (await runner.getTable(entity.tablePath))!
     for (const foreignKey of entity.foreignKeys) {

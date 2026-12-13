@@ -1,3 +1,7 @@
 export { SecretBox, hashApiKey } from './crypto.ts'
-export { PlatformStore, PlatformError } from './store.ts'
-export { listAgents, listVersions } from './console.ts'
+export * from './databases.ts'
+
+export class PlatformError extends Error {
+  readonly statusCode: number
+  constructor(statusCode: number, message: string) { super(message); this.statusCode = statusCode }
+}

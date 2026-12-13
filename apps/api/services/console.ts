@@ -1,17 +1,22 @@
 import { IsNull } from 'typeorm'
-import { AgentEntity, ApiKeyEntity, CredentialEntity, RunEntity, VersionEntity } from '@dsh-cloud/database'
+import { requireAgent, workerVersions, AgentEntity, ApiKeyEntity, CredentialEntity, RunEntity, VersionEntity } from '@dsh-cloud/database'
 import type { DatabaseSlots } from '@dsh-cloud/profile-base'
-import type { PlatformStore } from './store.ts'
+import type { DatabaseAccess } from '@dsh-cloud/database-client'
+import { boundSlots } from './databases.ts'
 
-export function listAgents(store: PlatformStore, id?: string) {
-  return store.db.read(async m => {
-    const agents = id ? [await store.requireAgent(id, m)] : await m.getRepository(AgentEntity).find({ order: { created_at: 'DESC' } })
+export function listAgents(db: DatabaseAccess, id?: string) {
+  return db.read(async m => {
+    const agents = id ? [await requireAgent(m, id)] : await m.getRepository(AgentEntity).find({ order: { created_at: 'DESC' } })
     const filter = id ? { agent_id: id } : {}
-    const versions = await store.workerVersions(id, m)
-    const bindings = await store.boundSlots(m, id)
+    const versions = await workerVersions(m, id)
+    const bindings = await boundSlots(m, id)
     async function counts(entity: typeof VersionEntity | typeof ApiKeyEntity | typeof CredentialEntity) {
-      const rows = await m.createQueryBuilder(entity, 'r').select('r.agent_id', 'agent').addSelect('COUNT(*)', 'n')
-        .where(entity === ApiKeyEntity ? { ...filter, revoked_at: IsNull() } : filter).groupBy('r.agent_id').getRawMany()
+      const owner = entity === CredentialEntity ? 'owner_id' : 'agent_id'
+      const query = m.createQueryBuilder(entity.options.name, 'r').select(`r.${owner}`, 'agent').addSelect('COUNT(*)', 'n')
+      if (id) query.andWhere({ [owner]: id })
+      if (entity === ApiKeyEntity) query.andWhere({ revoked_at: IsNull() })
+      if (entity === CredentialEntity) query.andWhere({ kind: 'secret' })
+      const rows = await query.groupBy(`r.${owner}`).getRawMany()
       return new Map(rows.map(row => [row.agent, Number(row.n)]))
     }
     const totals = await counts(VersionEntity)
@@ -37,11 +42,11 @@ export function listAgents(store: PlatformStore, id?: string) {
   })
 }
 
-export function listVersions(store: PlatformStore, agentId: string, versionId?: string) {
-  return store.db.read(async m => {
-    const agent = await store.requireAgent(agentId, m)
-    const workers = await store.workerVersions(agentId, m)
-    const bound = await store.boundSlots(m, agentId)
+export function listVersions(db: DatabaseAccess, agentId: string, versionId?: string) {
+  return db.read(async m => {
+    const agent = await requireAgent(m, agentId)
+    const workers = await workerVersions(m, agentId)
+    const bound = await boundSlots(m, agentId)
     const rows = await m.getRepository(VersionEntity).find({
       where: versionId ? { agent_id: agentId, id: versionId } : { agent_id: agentId }, order: { created_at: 'DESC' },
       select: { id: true, status: true, base_version: true, summary: true, archive_size: true,

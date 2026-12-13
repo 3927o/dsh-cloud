@@ -7,15 +7,13 @@ export function loadEnvironment(): void {
   const envFile = process.env.DSH_CLOUD_ENV_FILE ?? resolve(rootDir, '.env')
   if (envFile && existsSync(envFile)) process.loadEnvFile(envFile)
 }
-/** Business database; `prefix = 'SESSION_'` reads the session store, falling back to the business database. */
-export function databaseConfig(prefix = ''): DatabaseConfig {
-  const read = (name: string) => (prefix ? process.env[prefix + name] : undefined) || process.env[name]
-  const type = read('DATABASE_TYPE') || 'sqlite'
-  if (type === 'sqlite') return { type, path: resolve(read('DATABASE_PATH') || resolve(rootDir, 'data/dsh-cloud.sqlite')) }
+export function databaseConfig(): DatabaseConfig {
+  const type = process.env.DATABASE_TYPE || 'sqlite'
+  if (type === 'sqlite') return { type, path: resolve(process.env.DATABASE_PATH || resolve(rootDir, 'data/dsh-cloud.sqlite')) }
   if (type !== 'postgres' && type !== 'mysql') throw new Error(`Unsupported database type: ${type}`)
-  const url = read('DATABASE_URL')
-  if (!url) throw new Error(`${prefix}DATABASE_URL or DATABASE_URL is required for ${type}`)
-  return { type, url, poolSize: Number(read('DATABASE_POOL_SIZE') || 10) }
+  const url = process.env.DATABASE_URL
+  if (!url) throw new Error(`DATABASE_URL is required for ${type}`)
+  return { type, url, poolSize: Number(process.env.DATABASE_POOL_SIZE || 10) }
 }
 export function redisConfig() {
   return { url: process.env.REDIS_URL || 'redis://127.0.0.1:6379', queueName: process.env.REDIS_QUEUE_NAME || 'dsh-cloud-runs' }
