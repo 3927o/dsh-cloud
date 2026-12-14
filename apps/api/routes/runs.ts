@@ -1,9 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
-import { requireSession } from '@dsh-cloud/database'
-import { SessionRepository } from '@dsh-cloud/database/session'
 import { PlatformError } from '@dsh-cloud/platform'
 import type { RunRequest } from '@dsh-cloud/contracts'
 import { createSession } from '../services/agents.ts'
+import { sessionHistory } from '../services/sessions.ts'
 import type { ServerOptions } from '../server.ts'
 import { streamRun } from './sse.ts'
 
@@ -11,7 +10,9 @@ const inputSchema = { type: 'object', required: ['input'], additionalProperties:
   properties: { input: { type: 'string', minLength: 1 }, context: {}, requestId: { type: 'string', minLength: 1, maxLength: 128 } } }
 const cursorSchema = { type: 'object', properties: { after: { type: 'integer', minimum: 0 } } }
 
-export async function runRoutes(server: FastifyInstance, { runs, db, apiKeys, sessionDb }: Pick<ServerOptions, 'runs' | 'db' | 'apiKeys' | 'sessionDb'>) {
+export async function runRoutes(server: FastifyInstance, { runs, db, apiKeys, credentials }: Pick<ServerOptions, 'runs' | 'db' | 'apiKeys' | 'credentials'>) {
+  const history = sessionHistory(credentials)
+  server.addHook('onClose', () => history.close())
   const identities = new WeakMap<FastifyRequest, string>()
   const agentId = (request: FastifyRequest) => identities.get(request)!
   const streams = new Set<() => void>()
@@ -47,8 +48,7 @@ export async function runRoutes(server: FastifyInstance, { runs, db, apiKeys, se
   server.get<{ Params: { id: string }; Querystring: { after?: number; limit?: number } }>('/sessions/:id/events', {
     schema: { querystring: { type: 'object', properties: { after: { type: 'integer', minimum: -1 }, limit: { type: 'integer', minimum: 1, maximum: 1000 } } } },
   }, async request => {
-    await db.read(m => requireSession(m, agentId(request), request.params.id))
-    const rows = await sessionDb.read(m => new SessionRepository(m).eventsAfter(request.params.id, request.query.after ?? -1, request.query.limit ?? 200))
+    const rows = await history.events(agentId(request), request.params.id, request.query.after ?? -1, request.query.limit)
     return { events: rows.map(row => JSON.parse(row.event)), nextAfter: rows.at(-1)?.seq ?? request.query.after ?? -1 }
   })
 }

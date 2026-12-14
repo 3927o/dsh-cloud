@@ -27,7 +27,7 @@
 
 ### 核心能力
 
-- **宿主统一管理服务**　宿主为 Profile 注入 `sessionPersistence`、`credentials` 和 `databases`，并在启动时检查服务是否被覆盖。当前阶段只应运行可信 Profile，插件可以读取平台会话库连接凭据。
+- **宿主统一管理服务**　宿主为 Profile 注入 `sessionPersistence`、`credentials` 和 `databases`，并在启动时检查服务是否被覆盖。当前阶段只应运行可信 Profile，插件可以读取所属 Agent 的数据库凭据。
 - **上传即预检**：上传 `.tgz` 后自动以 `--frozen-lockfile --ignore-scripts` 安装依赖、静态校验依赖树与规则，再拉起独立隔离子进程用临时 SQLite 实跑启动审计；只有 `ready` 版本才允许激活。
 - **按版本隔离与平滑切换**：每个 `(agentId, versionId)` 运行独立 Worker 进程，版本升级或回滚时，旧版本自动排空已受理的排队/运行中任务后优雅退出，新请求立即路由至新版本。
 - **高可靠执行与流式观测**：事务 Outbox 保证提交与入队不丢任务；同会话串行互斥 + `requestId` 幂等；支持排队/运行中实时取消；SSE 支持 `Last-Event-ID` / `?after=` 断线续传。
@@ -46,7 +46,7 @@ flowchart LR
 
     Redis -->|消费 agent-&lt;aid&gt;-&lt;vid&gt;| Worker
     Worker -->|准入锁 · 100ms 批量事件落库| BizDB
-    Worker -->|DSH 原生会话历史| SessionDB[("DSH 会话库<br/>平台凭据 platform/sessions")]
+    Worker -->|DSH 原生会话历史| SessionDB[("DSH 会话库<br/>Agent 凭据 database/sessions")]
     API -->|读取历史事件| SessionDB
     Worker -->|只读/读写连接池句柄| ExtDB[("外部业务数据库<br/>按槽位声明绑定")]
 ```
@@ -134,7 +134,7 @@ npm run smoke
 | `CORS_ORIGINS` | 否 | 空 | 允许跨域的 Origin，逗号分隔。 |
 | `DSH_CLOUD_ENV_FILE` | 否 | 项目根目录 `.env` | 可选，指定自定义环境变量文件路径。 |
 
-**默认会话库**　平台库首次初始化时，将平台库的连接配置加密保存为 `platform/sessions`。API 和 Worker 读取同一条凭据，各自维护连接池。重启不会覆盖已有凭据。
+**默认会话库**　创建 Agent 时，平台在同一事务中将平台库的连接配置加密写入该 Agent 的 `database/sessions`。每个 Agent 有独立的凭据，默认共用同一个物理数据库。Worker 启动和 API 查询历史时都读取所属 Agent 的这条记录。API 在进程内按连接配置复用连接池。
 
 **凭据存储**　`credentials` 表以 `(owner_id, key)` 为主键。平台分类 `kind` 与 DSH 记录类型 `record_kind` 分开存储。数据库连接配置和只读标志都保存在加密的 `GrantRecord.payload` 中。
 
@@ -143,11 +143,11 @@ npm run smoke
 | Agent ID | `DEEPSEEK_API_KEY` | secret | 空 |
 | Agent ID | `example/auth` | 空 | api-key 或 grant |
 | Agent ID | `databases/orders` | database | grant |
-| platform | `platform/sessions` | session-database | grant |
+| Agent ID | `database/sessions` | session-database | grant |
 
 Worker 为当前 Agent 注册一个 `credentials` 服务。`resolve()` 读取字符串密钥，`readRecord()` 读取结构化记录。数据库插件用 `readRecord()` 获取连接配置。业务库键中的 `-` 和 `_` 分别编码为 `--` 和 `-u`，Profile 和管理 API 仍使用原始槽位名。
 
-持久化插件在独立 Cordis 上下文中使用 `ctx.databases.get('sessions')`。Profile 可以声明同名业务库。**这种隔离只区分连接句柄，插件仍可通过 `readRecord()` 读取平台会话库凭据和本 Agent 的数据库凭据。** 管理接口负责修改数据库绑定。
+宿主在两个 Cordis 上下文中注册同一个 `databases` 插件。持久化插件通过 `ctx.databases.get('sessions')` 获取会话库。Profile 可以声明同名业务库，其凭据键为 `databases/sessions`。两个槽位相互独立，业务库不会初始化会话表。**插件仍可通过 `readRecord()` 读取本 Agent 的会话库凭据，默认配置中包含平台库连接信息。**
 
 生成随机主密钥与管理密钥：
 
@@ -169,7 +169,7 @@ npm run start:supervisor
 - **配置生效时机**：
   - Agent 密钥变更后，Worker 下次解析时即生效。
   - 业务库绑定变更：在 Worker 启动时建立连接池，**需重启对应 Worker 生效**。
-- **数据库升级**　升级前停止旧进程。备份平台库并沿用原 `PLATFORM_MASTER_KEY`。v5 将旧密钥、插件记录和数据库绑定迁入 `credentials`，保留 v4 已有的会话库凭据，写入成功后移除旧表。旧记录合并时如有键冲突，需处理冲突后重试。早期仅通过环境变量配置的独立会话库不会自动接入。v1 历史数据仍归入 `legacy` Agent。
+- **数据库升级**　升级前停止旧进程。备份平台库并沿用原 `PLATFORM_MASTER_KEY`。v5 将旧密钥、插件记录和数据库绑定迁入 `credentials`，写入成功后移除旧表。v6 将原平台会话库凭据复制给所有已有 Agent，随后删除全局记录。若没有旧凭据则使用平台库配置。升级只迁移凭据，历史会话留在原库。键冲突时需要先处理冲突再重试。早期仅通过环境变量配置的独立会话库不会自动接入。v1 历史数据仍归入 `legacy` Agent。
 
 ---
 
@@ -262,13 +262,13 @@ overrides:
 ```ts
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { getRunContext, type BusinessDatabase } from '@dsh-cloud/profile-base'
+import { getRunContext, type Database } from '@dsh-cloud/profile-base'
 
 export const name = 'my-tools'
 export const inject = ['tools', 'databases', 'credentials'] // 按实际需要声明
 
 export function apply(ctx: Context): void {
-  const kb: BusinessDatabase = ctx.databases.get('kb')
+  const kb: Database = ctx.databases.get('kb')
 
   ctx.tools.register(defineTool({
     name: 'search_docs',
@@ -309,7 +309,7 @@ export function apply(ctx: Context): void {
 ```
 
 - **业务库绑定** 仅支持 PostgreSQL 和 MySQL。已有的 SQLite 槽位会显示为未绑定，原文件不变。请先迁移数据，再用同名槽位绑定新库。
-- **上传预检** 插件初始化时可以获取已声明的槽位。预检提供只读的 PostgreSQL 类型占位句柄，不建立业务库连接，调用 `query()` 或 `transaction()` 会报错。把业务查询放在工具执行阶段。
+- **上传预检** 插件初始化时可以获取已声明的槽位。预检提供只读的 PostgreSQL 类型占位句柄，不建立业务库连接，调用 `query()`、`read()` 或 `transaction()` 会报错。把业务查询放在工具执行阶段。
 - **数据库只读约束** Profile 声明或管理员绑定任一侧为 `readonly: true` 即为只读。只读句柄调用 `transaction()` 会直接报错，查询在只读事务中执行。
 - **Run Context 隔离**：`context` 仅通过进程内 `WeakMap` 绑定在当前 Agent 对象内存中，下一轮不继承，也不进入模型消息或 SSE 事件流（平台 `runs.context` 仅用于在队列调度时传递给 Worker）。
 

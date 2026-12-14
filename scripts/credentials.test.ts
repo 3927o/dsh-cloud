@@ -8,8 +8,9 @@ import { test, type TestContext } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import { credentialKey, credentialRef } from '@deepseek-ai/dsh-credentials'
 import { createAgent, CredentialEntity, openPlatformDatabase, VersionEntity } from '@dsh-cloud/database'
-import { databaseKey, databaseRecord, databaseSlot, PLATFORM_OWNER, SESSION_CREDENTIAL, SecretBox } from '@dsh-cloud/platform'
+import { databaseKey, databaseRecord, databaseSlot, SESSION_CREDENTIAL, SecretBox } from '@dsh-cloud/platform'
 import PlatformCredentials from '../apps/agent-worker/plugins/credentials.ts'
+import Databases from '../apps/agent-worker/plugins/databases.ts'
 import { listCredentials, setCredential } from '../apps/api/services/credentials.ts'
 import { editDatabase, listDatabases, setDatabase } from '../apps/api/services/databases.ts'
 import { VersionService } from '../apps/api/services/versions.ts'
@@ -41,6 +42,8 @@ for (const version of [3, 4]) test(`v${version} migrates secrets, bindings and p
   legacy.exec(`
     CREATE TABLE dsh_cloud_schema_versions (name TEXT PRIMARY KEY, version INTEGER);
     INSERT INTO dsh_cloud_schema_versions VALUES ('business', ${version});
+    CREATE TABLE agents (id TEXT PRIMARY KEY);
+    INSERT INTO agents VALUES ('one');
     CREATE TABLE agent_credential_records (agent_id TEXT, key TEXT, kind TEXT, ciphertext TEXT, revision INTEGER);
   `)
   legacy.prepare("INSERT INTO agent_credential_records VALUES ('one', 'example/auth', 'api-key', ?, 1)").run(secrets.encrypt(record))
@@ -72,15 +75,76 @@ for (const version of [3, 4]) test(`v${version} migrates secrets, bindings and p
   assert.deepEqual(await db.read(m => m.query("SELECT name FROM sqlite_master WHERE name IN ('agent_credentials','agent_databases','agent_credential_records','credentials_v4')")), [])
   await db.close()
   const reopened = await open()
-  assert.deepEqual(await reopened.credentials.get(PLATFORM_OWNER, SESSION_CREDENTIAL), databaseRecord(session))
+  assert.deepEqual(await reopened.credentials.get('one', SESSION_CREDENTIAL), databaseRecord(session))
+})
+
+test('v5 copies the old target to existing agents once, new agents get the platform config', async t => {
+  const { open, config } = await fixture(t)
+  const old = await open()
+  const a = await createAgent(old, 'a')
+  const b = await createAgent(old, 'b')
+  const shared = databaseRecord({ type: 'sqlite', path: 'old.sqlite' })
+  await old.db.transaction(async m => {
+    await m.getRepository(CredentialEntity).delete({ kind: 'session-database' })
+    await old.credentials.put(m, { owner_id: 'platform', key: 'platform/sessions', kind: 'session-database' }, shared)
+    await m.query("UPDATE dsh_cloud_schema_versions SET version = 5 WHERE name = 'business'")
+  })
+  await old.db.close()
+
+  const platform = await open()
+  const { db, credentials } = platform
+  assert.equal(SESSION_CREDENTIAL, 'database/sessions')
+  assert.equal(await credentials.get('platform', 'platform/sessions'), undefined)
+  assert.deepEqual(await credentials.get(a.id, SESSION_CREDENTIAL), shared)
+  assert.deepEqual(await credentials.get(b.id, SESSION_CREDENTIAL), shared)
+  const next = await createAgent(platform, 'new')
+  assert.deepEqual(await credentials.get(next.id, SESSION_CREDENTIAL), databaseRecord(config))
+  const custom = databaseRecord({ type: 'sqlite', path: 'custom.sqlite' })
+  await credentials.modifyRecord(a.id, SESSION_CREDENTIAL, async () => custom)
+  await db.close()
+  const reopened = await open()
+  assert.deepEqual(await reopened.credentials.get(a.id, SESSION_CREDENTIAL), custom)
+  assert.deepEqual(await reopened.credentials.get(b.id, SESSION_CREDENTIAL), shared)
+})
+
+test('one database plugin maps arbitrary names to credentials and enforces both readonly flags', async t => {
+  const { open, config } = await fixture(t)
+  const platform = await open()
+  const agent = await createAgent(platform, 'slots')
+  const { credentials } = platform
+  const ctx = new Context()
+  await ctx.plugin(PlatformCredentials, { credentials, agentId: agent.id })
+  const file = { type: 'sqlite' as const, path: config.path + '.orders' }
+  const writer = credentialKey('example', 'writer')
+  const reader = credentialKey('example', 'reader')
+  await ctx.credentials.modifyRecord(writer, async () => databaseRecord(file))
+  await ctx.credentials.modifyRecord(reader, async () => databaseRecord(file, true))
+  await ctx.plugin(Databases, {
+    sessions: { credential: writer }, reports: { credential: writer, readonly: true }, orders: { credential: reader },
+  })
+  const db = ctx.databases.get('sessions')
+  try {
+    assert.deepEqual(await db.query("SELECT name FROM sqlite_master WHERE type = 'table'"), [])
+    await db.query('CREATE TABLE orders (id INTEGER)')
+    await db.transaction(tx => tx.query('INSERT INTO orders VALUES (?)', [1]))
+    for (const name of ['orders', 'reports']) {
+      const slot = ctx.databases.get(name)
+      assert.equal(slot.readonly, true)
+      assert.deepEqual(await slot.read(tx => tx.query('SELECT id FROM orders')), [{ id: 1 }])
+      await assert.rejects(slot.query('DELETE FROM orders'), /readonly/)
+      await assert.rejects(slot.transaction(async () => {}), /read-only/)
+    }
+  } finally { await ctx.fiber.dispose() }
+  await assert.rejects(db.query('SELECT 1'), /closing/)
 })
 
 test('independent Agent keys and serialized plugin changes across clients', async t => {
   const { open } = await fixture(t)
-  const { db, credentials } = await open()
+  const platform = await open()
+  const { credentials } = platform
   const second = await open()
-  const a = await createAgent(db, 'a')
-  const b = await createAgent(db, 'b')
+  const a = await createAgent(platform, 'a')
+  const b = await createAgent(platform, 'b')
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
   await ctx.plugin(PlatformCredentials, { credentials, agentId: a.id })
@@ -111,11 +175,12 @@ test('independent Agent keys and serialized plugin changes across clients', asyn
 
 test('database slot keys round-trip, activation requires a binding and readonly is cumulative', async t => {
   const { config, open } = await fixture(t)
-  const { db, credentials } = await open()
+  const platform = await open()
+  const { db, credentials } = platform
   for (const slot of ['order_items', 'order-uitems', 'order-_--_u', 'a' + '_'.repeat(63)]) {
     assert.equal(databaseSlot(databaseKey(slot)), slot)
   }
-  const { id } = await createAgent(db, 'orders')
+  const { id } = await createAgent(platform, 'orders')
   const versions = new VersionService(db, config.path)
   const slot = 'order_items'
   await db.transaction(m => m.getRepository(VersionEntity).insert({ id: 'v', agent_id: id, status: 'ready',

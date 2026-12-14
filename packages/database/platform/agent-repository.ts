@@ -1,11 +1,15 @@
 import { randomUUID } from 'node:crypto'
-import type { DatabaseAccess, EntityManager } from '@dsh-cloud/database-client'
-import { PlatformError } from '@dsh-cloud/platform'
+import type { EntityManager } from '@dsh-cloud/database-client'
+import { databaseRecord, PlatformError, SESSION_CREDENTIAL } from '@dsh-cloud/platform'
+import type { PlatformDatabase } from './index.ts'
 import { AgentEntity, AgentSessionEntity } from './platform-entities.ts'
 
-export async function createAgent(db: DatabaseAccess, name: string, description: string | null = null) {
+export async function createAgent({ db, credentials, config }: PlatformDatabase, name: string, description: string | null = null) {
   const agent = { id: randomUUID(), name, description, active_version_id: null, created_at: Date.now() }
-  await db.transaction(m => m.getRepository(AgentEntity).insert(agent))
+  await db.transaction(async m => {
+    await m.getRepository(AgentEntity).insert(agent)
+    await credentials.put(m, { owner_id: agent.id, key: SESSION_CREDENTIAL, kind: 'session-database' }, databaseRecord(config))
+  })
   return agent
 }
 

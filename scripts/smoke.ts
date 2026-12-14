@@ -12,8 +12,7 @@ import { credentialRef, credentialKey } from '@deepseek-ai/dsh-credentials'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { openPlatformDatabase, createAgent, outboxStore, RunRepository, VersionEntity } from '@dsh-cloud/database'
 import type { DatabaseConfig } from '@dsh-cloud/database-client'
-import { openSessionDatabase } from '@dsh-cloud/database/session'
-import { databaseCredential, databaseRecord, PLATFORM_OWNER, SESSION_CREDENTIAL, SecretBox } from '@dsh-cloud/platform'
+import { databaseRecord, SESSION_CREDENTIAL, SecretBox } from '@dsh-cloud/platform'
 import { BASE_VERSION } from '@dsh-cloud/platform/profiles'
 import { VersionService } from '../apps/api/services/versions.ts'
 import type { RunAccepted, RunSnapshot, RunStreamEvent } from '@dsh-cloud/contracts'
@@ -29,8 +28,9 @@ const profileDir = resolve(process.argv[2] ?? join(import.meta.dirname, '../exam
 const dir = mkdtempSync(join(tmpdir(), 'dsh-cloud-smoke-'))
 const config: DatabaseConfig = { type: 'sqlite', path: join(dir, 'smoke.sqlite') }
 const secrets = new SecretBox(randomBytes(32).toString('base64'))
-const { db, credentials } = await openPlatformDatabase(config, secrets)
-const agent = await createAgent(db, 'echo')
+const platform = await openPlatformDatabase(config, secrets)
+const { db, credentials } = platform
+const agent = await createAgent(platform, 'echo')
 const versions = new VersionService(db, join(dir, 'profiles'))
 const version = { id: randomUUID(), agent_id: agent.id, artifact_path: profileDir, base_version: BASE_VERSION,
   status: 'ready' as const, databases: '{}', created_at: Date.now() }
@@ -40,11 +40,9 @@ const apiKeys = new ApiKeyService(db, secrets)
 const { key } = await apiKeys.issue(agent.id)
 const headers = { authorization: `Bearer ${key}` }
 const sessionDatabase: DatabaseConfig = { type: 'sqlite', path: join(dir, 'sessions.sqlite') }
-await db.transaction(m => credentials.put(m, { owner_id: PLATFORM_OWNER, key: SESSION_CREDENTIAL, kind: 'session-database' }, databaseRecord(sessionDatabase)))
+await db.transaction(m => credentials.put(m, { owner_id: agent.id, key: SESSION_CREDENTIAL, kind: 'session-database' }, databaseRecord(sessionDatabase)))
 const runtime = new AgentRuntime({ profileDir, db, credentials, agentId: agent.id, slots: {} })
-const session = databaseCredential(await credentials.get(PLATFORM_OWNER, SESSION_CREDENTIAL))
-const sessionDb = await openSessionDatabase(session.config)
-const server = await createServer({ db, credentials, apiKeys, sessionDb, versions, runs: new RunService(db, async () => {}), adminKey: 'smoke-admin', logger: false })
+const server = await createServer({ ...platform, apiKeys, versions, runs: new RunService(db, async () => {}), adminKey: 'smoke-admin', logger: false })
 const failures: string[] = []
 const check = (ok: boolean, label: string) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${label}`); if (!ok) failures.push(label) }
 
@@ -61,7 +59,8 @@ async function observe(base: string, runId: string, lastEventId?: number) {
 try {
   const temporary = { type: 'sqlite' as const, path: join(dir, 'preflight.sqlite') }
   const temporaryPlatform = await openPlatformDatabase(temporary, secrets)
-  const preflight = new AgentRuntime({ profileDir, ...temporaryPlatform, agentId: agent.id, slots: { sessions: {} }, preflight: true })
+  const temporaryAgent = await createAgent(temporaryPlatform, 'preflight')
+  const preflight = new AgentRuntime({ profileDir, ...temporaryPlatform, agentId: temporaryAgent.id, slots: { sessions: {} }, preflight: true })
   try {
     await preflight.init()
     const slot = preflight.context.databases.get('sessions')
@@ -91,7 +90,11 @@ try {
     }
   }
   const address = await server.listen({ host: '127.0.0.1', port: 0 })
-  const other = await createAgent(db, 'other')
+  const response = await fetch(address + '/admin/agents', { method: 'POST',
+    headers: { authorization: 'Bearer smoke-admin', 'content-type': 'application/json' }, body: JSON.stringify({ name: 'other' }) })
+  assert.equal(response.status, 200)
+  const other = await response.json() as { id: string }
+  assert.deepEqual(await credentials.get(other.id, SESSION_CREDENTIAL), databaseRecord(config))
   const foreign = await createSession(db, other.id)
   check((await fetch(`${address}/v1/sessions/${foreign.sessionId}/events`, { headers })).status === 404, 'API rejects another Agent’s session')
   await assert.rejects(runtime.execute({ id: randomUUID(), sessionId: foreign.sessionId, input: 'x' }, new AbortController().signal, () => {}), /Session not found/)
@@ -149,6 +152,20 @@ try {
   const stored = await runtime.context.sessionPersistence.stat(SessionId(sessionId))
   check(stored?.eventCount === history.events.length, `API and Worker see the same ${stored?.eventCount} events`)
 
+  const otherRuntime = new AgentRuntime({ profileDir, db, credentials, agentId: other.id, slots: {} })
+  try {
+    await otherRuntime.init()
+    assert.equal(await otherRuntime.execute({ id: randomUUID(), sessionId: foreign.sessionId, input: 'other' },
+      new AbortController().signal, () => {}), 'completed')
+    const { key } = await apiKeys.issue(other.id)
+    const response = await fetch(`${address}/v1/sessions/${foreign.sessionId}/events`, { headers: { authorization: 'Bearer ' + key } })
+    const otherHistory = await response.json() as { events: { type: string }[] }
+    check(otherHistory.events.filter(event => event.type === 'user/message').length === 1
+      && !await runtime.context.sessionPersistence.stat(SessionId(foreign.sessionId))
+      && !await otherRuntime.context.sessionPersistence.stat(SessionId(sessionId)),
+    'API and Worker select the correct database for each Agent')
+  } finally { await otherRuntime.dispose() }
+
   // v2 claims active_session at submission, so duplicate active runs fail at the database boundary.
   const blocker = randomUUID()
   await db.transaction(async manager => {
@@ -164,7 +181,6 @@ try {
 } finally {
   await server.close()
   await runtime.dispose()
-  await sessionDb.close()
   await db.close()
   rmSync(dir, { recursive: true, force: true })
 }

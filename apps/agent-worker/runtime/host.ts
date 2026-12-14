@@ -1,10 +1,12 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { auditStartupEntries } from '@deepseek-ai/dsh-app-boot'
 import type { CredentialRepository } from '@dsh-cloud/database'
-import type { DatabaseSlots } from '@dsh-cloud/profile-base'
+import { sessionModels } from '@dsh-cloud/database/session'
+import { databaseKey, SESSION_CREDENTIAL } from '@dsh-cloud/platform'
+import type { Database, DatabaseSlots } from '@dsh-cloud/profile-base'
 import DatabaseSessionPersistence from '../plugins/session-persistence-database/index.ts'
 import PlatformCredentials from '../plugins/credentials.ts'
-import PlatformDatabases, { businessDatabases, sessionDatabases } from '../plugins/databases.ts'
+import Databases, { DatabaseService } from '../plugins/databases.ts'
 
 export interface HostConfig { agentId: string; credentials: CredentialRepository; slots: DatabaseSlots; preflight?: boolean }
 
@@ -12,9 +14,22 @@ export async function prepareHost(ctx: Context, { credentials, agentId, slots, p
   await ctx.plugin(PlatformCredentials, { credentials, agentId })
   // A Profile may declare its own "sessions" slot.
   const host = ctx.isolate('databases')
-  await host.plugin(sessionDatabases)
+  await host.plugin(Databases, { sessions: { credential: SESSION_CREDENTIAL, models: sessionModels } })
   await host.plugin(DatabaseSessionPersistence)
-  await ctx.plugin(businessDatabases, { slots, preflight })
+  if (preflight) return preparePreflightDatabases(ctx, slots)
+  const bindings = Object.fromEntries(Object.entries(slots).map(([name, { readonly }]) =>
+    [name, { credential: databaseKey(name), readonly }]))
+  await ctx.plugin(Databases, bindings)
+}
+
+// During upload the Profile may resolve its slots, but cannot query live data.
+function preparePreflightDatabases(ctx: Context, slots: DatabaseSlots) {
+  const databases = new Map<string, Database>()
+  for (const name of Object.keys(slots)) {
+    const unavailable = async () => { throw new Error(`预检期间不能访问业务数据库：${name}`) }
+    databases.set(name, { type: 'postgres', readonly: true, query: unavailable, read: unavailable, transaction: unavailable })
+  }
+  new DatabaseService(ctx, databases)
 }
 
 export async function auditHost(ctx: Context): Promise<void> {
@@ -25,9 +40,9 @@ export async function auditHost(ctx: Context): Promise<void> {
     const scope = entry.fiber.ctx
     if (!(scope.get('sessionPersistence') instanceof DatabaseSessionPersistence)
       || !(scope.get('credentials') instanceof PlatformCredentials)
-      || !(scope.get('databases') instanceof PlatformDatabases)) throw new Error(`Profile overrides a host service: ${entry.options.id}`)
+      || !(scope.get('databases') instanceof DatabaseService)) throw new Error(`Profile overrides a host service: ${entry.options.id}`)
   }
   if (!(ctx.sessionPersistence instanceof DatabaseSessionPersistence) || !(ctx.credentials instanceof PlatformCredentials)
-    || !(ctx.databases instanceof PlatformDatabases)) throw new Error('Profile replaced a host service')
+    || !(ctx.databases instanceof DatabaseService)) throw new Error('Profile replaced a host service')
   if (ctx.get('database' as never)) throw new Error('Profile must use declared database slots')
 }

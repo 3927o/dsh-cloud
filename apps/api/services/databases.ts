@@ -1,6 +1,6 @@
 import type { CredentialRecord } from '@deepseek-ai/dsh-credentials/types'
 import { CredentialEntity, lockAgent, requireAgent, workerVersions, type CredentialRepository } from '@dsh-cloud/database'
-import { openBusinessDatabase, type EntityManager, type ServerDatabaseConfig } from '@dsh-cloud/database-client'
+import { createDatabase, type EntityManager, type ServerDatabaseConfig } from '@dsh-cloud/database-client'
 import { businessBinding, databaseKey, databaseRecord, databaseSlot, PlatformError } from '@dsh-cloud/platform'
 import type { DatabaseSlots } from '@dsh-cloud/profile-base'
 
@@ -41,7 +41,7 @@ export async function testDatabase(credentials: CredentialRepository, agentId: s
   const { config, readonly = false } = input ?? await binding(credentials, agentId, slot)
   const start = Date.now()
   try {
-    const db = await openBusinessDatabase(config, readonly, true)
+    const db = await createDatabase(config, { readonly, probe: true })
     try { await db.query('SELECT 1') } finally { await db.close() }
     return { ok: true, latencyMs: Date.now() - start, type: config.type, readonly }
   } catch {

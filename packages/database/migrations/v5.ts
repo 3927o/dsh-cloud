@@ -1,6 +1,6 @@
 import type { QueryRunner } from 'typeorm'
 import type { DatabaseConfig } from '@dsh-cloud/database-client'
-import { databaseKey, databaseRecord, SESSION_CREDENTIAL, type SecretBox } from '@dsh-cloud/platform'
+import { databaseKey, databaseRecord, type SecretBox } from '@dsh-cloud/platform'
 import { encryptedCredential } from '../platform/credential-repository.ts'
 import { CredentialEntity, type CredentialRow } from '../platform/platform-entities.ts'
 import { schemaTable } from './initial.ts'
@@ -25,7 +25,7 @@ export async function migrateV5(runner: QueryRunner, secrets: SecretBox) {
   }
   function convert({ owner_id, ref, kind, ciphertext, readonly, updated_at }: LegacyCredential): CredentialRow {
     if (kind === 'secret') return { owner_id, key: ref, kind, record_kind: null, ciphertext, updated_at }
-    const key = kind === 'database' ? databaseKey(ref) : SESSION_CREDENTIAL
+    const key = kind === 'database' ? databaseKey(ref) : 'platform/sessions'
     const config = secrets.decrypt<DatabaseConfig>(ciphertext)
     // Preserve obsolete file credentials without advertising them as usable server bindings.
     if (kind === 'database' && config.type === 'sqlite') kind = null

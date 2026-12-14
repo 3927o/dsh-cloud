@@ -1,7 +1,7 @@
-import { In, IsNull, Not } from 'typeorm'
+import { IsNull, Not } from 'typeorm'
 import type { CredentialRecord } from '@deepseek-ai/dsh-credentials/types'
 import type { DatabaseAccess, EntityManager } from '@dsh-cloud/database-client'
-import { PLATFORM_OWNER, type SecretBox } from '@dsh-cloud/platform'
+import type { SecretBox } from '@dsh-cloud/platform'
 import { lockAgent } from './agent-repository.ts'
 import { CredentialEntity, type CredentialRow } from './platform-entities.ts'
 
@@ -34,7 +34,7 @@ export class CredentialRepository {
 
   records(agentId: string) {
     return this.db.read(m => m.getRepository(CredentialEntity).find({
-      where: { owner_id: In([agentId, PLATFORM_OWNER]), record_kind: Not(IsNull()) },
+      where: { owner_id: agentId, record_kind: Not(IsNull()) },
       select: { key: true, record_kind: true },
     }))
   }

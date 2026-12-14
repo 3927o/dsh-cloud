@@ -11,15 +11,15 @@ import { AgentRuntime } from './runtime/index.ts'
 const dir = await mkdtemp(join(tmpdir(), 'dsh-preflight-'))
 const config = { type: 'sqlite' as const, path: join(dir, 'empty.sqlite') }
 const logs: { level: string; message: string }[] = []
-const { db, credentials } = await openPlatformDatabase(config, new SecretBox(randomBytes(32).toString('base64')))
+const platform = await openPlatformDatabase(config, new SecretBox(randomBytes(32).toString('base64')))
 let runtime: AgentRuntime | undefined
 try {
   const profileDir = process.argv[2]!
   const { slots, versions } = await inspectProfile(profileDir)
   const base = JSON.parse(await readFile(join(profileDir, 'node_modules/@dsh-cloud/profile-base/package.json'), 'utf8'))
   if (base.version !== BASE_VERSION) throw new Error(`Installed profile-base version mismatch: ${base.version}`)
-  const agent = await createAgent(db, 'preflight')
-  runtime = new AgentRuntime({ profileDir, agentId: agent.id, db, credentials, slots, preflight: true,
+  const agent = await createAgent(platform, 'preflight')
+  runtime = new AgentRuntime({ profileDir, agentId: agent.id, db: platform.db, credentials: platform.credentials, slots, preflight: true,
     onLog: (level, message) => logs.push({ level, message }) })
   await runtime.init()
   process.send?.({ ok: true, slots, versions, logs })
@@ -28,6 +28,6 @@ try {
   process.exitCode = 1
 } finally {
   await runtime?.dispose()
-  await db.close()
+  await platform.db.close()
   await rm(dir, { recursive: true, force: true })
 }

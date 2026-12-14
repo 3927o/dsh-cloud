@@ -2,8 +2,7 @@ import { openPlatformDatabase, outboxStore, RunRepository } from '@dsh-cloud/dat
 import { RedisQueue, CancelChannel, versionQueueName } from '@dsh-cloud/queue'
 import type { RunJob } from '@dsh-cloud/contracts'
 import { databaseConfig, loadEnvironment, platformConfig, redisConfig } from '@dsh-cloud/config'
-import { openSessionDatabase } from '@dsh-cloud/database/session'
-import { databaseCredential, PLATFORM_OWNER, SESSION_CREDENTIAL, SecretBox } from '@dsh-cloud/platform'
+import { SecretBox } from '@dsh-cloud/platform'
 import { ApiKeyService } from './services/api-keys.ts'
 import { RunService } from './services/runs.ts'
 import { VersionService } from './services/versions.ts'
@@ -14,9 +13,8 @@ loadEnvironment()
 const config = databaseConfig()
 const platform = platformConfig()
 const secrets = new SecretBox(platform.masterKey)
-const { db, credentials } = await openPlatformDatabase(config, secrets)
-const session = databaseCredential(await credentials.get(PLATFORM_OWNER, SESSION_CREDENTIAL))
-const sessionDb = await openSessionDatabase(session.config)
+const database = await openPlatformDatabase(config, secrets)
+const { db } = database
 const queue = new RedisQueue<RunJob>(redisConfig(), { attempts: 3, backoff: { type: 'exponential', delay: 1000 }, removeOnComplete: 1000, removeOnFail: 1000 })
 const cancel = new CancelChannel(redisConfig())
 const dispatcher = new OutboxDispatcher(outboxStore(db), { publish: async runId => {
@@ -30,11 +28,11 @@ let closing: Promise<void> | undefined
 const close = () => closing ??= (async () => {
   await dispatcher.stop()
   await queue.close()
-  await cancel.close(); await sessionDb.close(); await db.close()
+  await cancel.close(); await db.close()
 })()
 try {
-  server = await createServer({ db, credentials, apiKeys: new ApiKeyService(db, secrets), runs: new RunService(db, id => cancel.publish(id)),
-    versions: new VersionService(db, platform.artifactsDir), sessionDb, adminKey: platform.adminKey,
+  server = await createServer({ ...database, apiKeys: new ApiKeyService(db, secrets), runs: new RunService(db, id => cancel.publish(id)),
+    versions: new VersionService(db, platform.artifactsDir), adminKey: platform.adminKey,
     corsOrigins: (process.env.CORS_ORIGINS ?? '').split(',').filter(Boolean) })
   server.addHook('onClose', close)
   dispatcher.start()

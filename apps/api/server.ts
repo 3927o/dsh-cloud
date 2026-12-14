@@ -3,18 +3,14 @@ import fastifyStatic from '@fastify/static'
 import Fastify from 'fastify'
 import cors from '@fastify/cors'
 import multipart from '@fastify/multipart'
-import type { DatabaseAccess } from '@dsh-cloud/database-client'
-import type { CredentialRepository } from '@dsh-cloud/database'
+import type { PlatformDatabase } from '@dsh-cloud/database'
 import type { ApiKeyService } from './services/api-keys.ts'
 import type { RunService } from './services/runs.ts'
 import type { VersionService } from './services/versions.ts'
 import { runRoutes } from './routes/runs.ts'
 import { adminRoutes, maxUploadBytes } from './routes/admin.ts'
 
-export interface ServerOptions {
-  db: DatabaseAccess
-  credentials: CredentialRepository
-  sessionDb: DatabaseAccess
+export interface ServerOptions extends PlatformDatabase {
   apiKeys: ApiKeyService
   runs: RunService
   versions: VersionService

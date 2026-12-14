@@ -1,12 +1,11 @@
 import { credentialKey, type CredentialRecord, type GrantRecord } from '@deepseek-ai/dsh-credentials'
 import type { DatabaseConfig, ServerDatabaseConfig } from '@dsh-cloud/database-client'
 
-export const PLATFORM_OWNER = 'platform'
-export const SESSION_CREDENTIAL = credentialKey(PLATFORM_OWNER, 'sessions')
+export const SESSION_CREDENTIAL = credentialKey('database', 'sessions')
 const databaseScope = 'databases'
 
 export function isManagedCredential(key: string) {
-  return key.startsWith(PLATFORM_OWNER + '/') || key.startsWith(databaseScope + '/')
+  return key === SESSION_CREDENTIAL || key.startsWith(databaseScope + '/')
 }
 
 // DSH keys allow hyphens but not underscores. Escape both to keep the mapping reversible.

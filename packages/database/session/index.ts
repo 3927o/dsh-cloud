@@ -1,11 +1,6 @@
-import { createDatabase, type DatabaseConfig, type DatabaseModels } from '@dsh-cloud/database-client'
+import type { DatabaseConfig, DatabaseModels } from '@dsh-cloud/database-client'
 import { sessionEntities } from './entities.ts'
 import { initializeSchema } from '../migrations/initial.ts'
-export const DEFAULT_SESSION_DATABASE = 'sessions'
-
-export function openSessionDatabase(config: DatabaseConfig) {
-  return createDatabase(config, sessionModels(config))
-}
 
 export function sessionModels(config: DatabaseConfig): DatabaseModels {
   const entities = sessionEntities(config)

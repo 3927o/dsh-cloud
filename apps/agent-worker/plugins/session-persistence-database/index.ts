@@ -6,14 +6,8 @@ import {
   type SessionPersistenceCreateOptions, type SessionPersistenceOpenOptions,
   type SessionPersistenceStatOptions, type SessionPersistenceListOptions,
 } from '@deepseek-ai/dsh-session-persistence'
-import type { DatabaseAccess } from '@dsh-cloud/database-client'
-import { DEFAULT_SESSION_DATABASE } from '@dsh-cloud/database/session'
 import { SessionStore, WRITER_LEASE_MS } from './session-store.ts'
 import { DatabaseSessionHandle } from './session-handle.ts'
-
-function supportsSessions(db: object): db is DatabaseAccess {
-  return 'read' in db && 'transaction' in db
-}
 
 /** DSH persistence plugin; Agent creation/resume uses this service unchanged. */
 export default class DatabaseSessionPersistence extends SessionPersistence {
@@ -25,12 +19,9 @@ export default class DatabaseSessionPersistence extends SessionPersistence {
   private closing?: Promise<void>
   private readonly opening = new Set<Promise<SessionHandle>>()
 
-  constructor(ctx: Context, config: { database?: string } = {}) {
+  constructor(ctx: Context) {
     super(ctx)
-    const name = config.database ?? DEFAULT_SESSION_DATABASE
-    const db = ctx.databases.get(name)
-    if (!supportsSessions(db)) throw new Error(`Database does not support session storage: ${name}`)
-    this.database = new SessionStore(db)
+    this.database = new SessionStore(ctx.databases.get('sessions'))
     ctx.on('session/event', (session, event) => this.writers.get(session.id)?.enqueueLive(event))
     ctx.on('session/flush', session => this.writers.get(session.id)?.flush())
     ctx.on('session/disposed', session => {

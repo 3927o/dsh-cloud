@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { CredentialProvider, credentialKeyScope, parseCredentialKey, type CredentialRef, type CredentialKey, type CredentialRecord } from '@deepseek-ai/dsh-credentials'
+import { CredentialProvider, parseCredentialKey, type CredentialRef, type CredentialKey, type CredentialRecord } from '@deepseek-ai/dsh-credentials'
 import type { CredentialRepository } from '@dsh-cloud/database'
-import { isManagedCredential, PLATFORM_OWNER } from '@dsh-cloud/platform'
+import { isManagedCredential } from '@dsh-cloud/platform'
 
 export default class PlatformCredentials extends CredentialProvider {
   private readonly repository: CredentialRepository
@@ -24,8 +24,7 @@ export default class PlatformCredentials extends CredentialProvider {
   async unset(): Promise<void> { throw new Error('Credentials are managed through the admin API') }
 
   readRecord(key: CredentialKey) {
-    const owner = credentialKeyScope(key) === PLATFORM_OWNER ? PLATFORM_OWNER : this.agentId
-    return this.repository.get<CredentialRecord>(owner, key)
+    return this.repository.get<CredentialRecord>(this.agentId, key)
   }
   async describeRecord(key: CredentialKey) {
     const record = (await this.listRecords()).find(row => row.key === key)

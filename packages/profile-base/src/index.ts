@@ -6,7 +6,7 @@ import type { PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import { pinHostModules } from './resolution.ts'
 
 export { wrapRunInput, getRunContext } from './run-context.ts'
-export type { BusinessDatabase, DatabaseSlots } from './databases.ts'
+export type { Database, DatabaseQuery, DatabaseSlots } from './databases.ts'
 
 export interface BootProfileOptions {
   prepare?: (ctx: Context) => void | Promise<void>

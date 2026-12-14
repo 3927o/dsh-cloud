@@ -3,7 +3,6 @@ import type { ServerDatabaseConfig } from '@dsh-cloud/database-client'
 import { createAgent } from '@dsh-cloud/database'
 import { PlatformError } from '@dsh-cloud/platform'
 import { BASE_VERSION, DSH_VERSION } from '@dsh-cloud/platform/profiles'
-import { databaseConfig } from '@dsh-cloud/config'
 import { listAgents, listVersions } from '../services/console.ts'
 import { editAgent } from '../services/agents.ts'
 import { editDatabase, listDatabases, setDatabase, testDatabase } from '../services/databases.ts'
@@ -27,21 +26,22 @@ const agentBody = { type: 'object', minProperties: 1, additionalProperties: fals
 } }
 const slot = { type: 'object', properties: { slot: { type: 'string', pattern: '^[a-z][a-z0-9_-]{0,63}$' } } }
 
-type AdminOptions = Pick<ServerOptions, 'db' | 'credentials' | 'apiKeys' | 'versions' | 'adminKey'>
+type AdminOptions = Pick<ServerOptions, 'config' | 'db' | 'credentials' | 'apiKeys' | 'versions' | 'adminKey'>
 
-export async function adminRoutes(server: FastifyInstance, { db, credentials, apiKeys, versions, adminKey }: AdminOptions) {
+export async function adminRoutes(server: FastifyInstance, options: AdminOptions) {
+  const { db, credentials, apiKeys, versions, adminKey } = options
   server.addHook('onRequest', async request => {
     if (request.headers.authorization !== `Bearer ${adminKey}`) throw new PlatformError(401, 'Invalid admin key')
   })
   server.addContentTypeParser('application/gzip', { parseAs: 'buffer', bodyLimit: maxUploadBytes }, (_request, body, done) => done(null, body))
   server.get('/system', async () => ({ nodeVersion: process.versions.node, dshVersion: DSH_VERSION, profileBaseVersion: BASE_VERSION,
-    databaseType: databaseConfig().type, maxUploadBytes }))
+    databaseType: options.config.type, maxUploadBytes }))
   server.get('/agents', () => listAgents(db))
   server.get<{ Params: AgentParams }>('/agents/:id', async request => (await listAgents(db, request.params.id))[0])
   server.post<{ Body: { name: string; description?: string } }>('/agents', {
     schema: { body: { ...agentBody, required: ['name'] } },
   }, async request => {
-    const agent = await createAgent(db, request.body.name, request.body.description)
+    const agent = await createAgent(options, request.body.name, request.body.description)
     return (await listAgents(db, agent.id))[0]
   })
   server.patch<{ Params: AgentParams; Body: { name?: string; description?: string | null } }>('/agents/:id', {
