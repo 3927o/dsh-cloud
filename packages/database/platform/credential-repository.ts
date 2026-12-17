@@ -1,7 +1,7 @@
 import { IsNull, Not } from 'typeorm'
 import type { CredentialRecord } from '@deepseek-ai/dsh-credentials/types'
 import type { DatabaseAccess, EntityManager } from '@dsh-cloud/database-client'
-import type { SecretBox } from '@dsh-cloud/platform'
+import { databaseSlot, PlatformError, type SecretBox } from '@dsh-cloud/platform'
 import { lockAgent } from './agent-repository.ts'
 import { CredentialEntity, type CredentialRow } from './platform-entities.ts'
 
@@ -10,6 +10,21 @@ type Value = string | CredentialRecord
 
 export function encryptedCredential(secrets: SecretBox, address: Address, value: Value, updated_at = Date.now()): CredentialRow {
   return { ...address, record_kind: typeof value === 'string' ? null : value.kind, ciphertext: secrets.encrypt(value), updated_at }
+}
+
+export async function boundSlots(m: EntityManager, agentId?: string) {
+  const rows = await m.getRepository(CredentialEntity).find({
+    where: { kind: 'database', record_kind: 'grant', ...(agentId ? { owner_id: agentId } : {}) },
+    select: { owner_id: true, key: true },
+  })
+  return rows.map(row => ({ agent_id: row.owner_id, slot: databaseSlot(row.key) }))
+}
+
+export async function requireBindings(m: EntityManager, agentId: string, slots: string[]) {
+  if (!slots.length) return
+  const bound = new Set((await boundSlots(m, agentId)).map(row => row.slot))
+  const missing = slots.find(slot => !bound.has(slot))
+  if (missing) throw new PlatformError(409, `Database slot is not bound: ${missing}`)
 }
 
 export class CredentialRepository {

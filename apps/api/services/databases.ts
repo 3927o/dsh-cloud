@@ -1,16 +1,8 @@
 import type { CredentialRecord } from '@deepseek-ai/dsh-credentials/types'
-import { CredentialEntity, lockAgent, requireAgent, workerVersions, type CredentialRepository } from '@dsh-cloud/database'
+import { lockAgent, requireAgent, workerVersions, type CredentialRepository } from '@dsh-cloud/database'
 import { createDatabase, type EntityManager, type ServerDatabaseConfig } from '@dsh-cloud/database-client'
 import { businessBinding, databaseKey, databaseRecord, databaseSlot, PlatformError } from '@dsh-cloud/platform'
 import type { DatabaseSlots } from '@dsh-cloud/profile-base'
-
-export async function boundSlots(m: EntityManager, agentId?: string) {
-  const rows = await m.getRepository(CredentialEntity).find({
-    where: { kind: 'database', ...(agentId ? { owner_id: agentId } : {}) },
-    select: { owner_id: true, key: true },
-  })
-  return rows.map(row => ({ agent_id: row.owner_id, slot: databaseSlot(row.key) }))
-}
 
 async function binding(credentials: CredentialRepository, agentId: string, slot: string, manager?: EntityManager) {
   const record = await credentials.get<CredentialRecord>(agentId, databaseKey(slot), manager)

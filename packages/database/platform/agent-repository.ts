@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto'
-import type { EntityManager } from '@dsh-cloud/database-client'
+import type { DatabaseAccess, DatabaseConfig, EntityManager } from '@dsh-cloud/database-client'
 import { databaseRecord, PlatformError, SESSION_CREDENTIAL } from '@dsh-cloud/platform'
-import type { PlatformDatabase } from './index.ts'
+import type { CredentialRepository } from './credential-repository.ts'
 import { AgentEntity, AgentSessionEntity } from './platform-entities.ts'
 
-export async function createAgent({ db, credentials, config }: PlatformDatabase, name: string, description: string | null = null) {
+export async function insertAgent(credentials: CredentialRepository, sessionDatabase: DatabaseConfig, name: string, description: string | null = null) {
   const agent = { id: randomUUID(), name, description, active_version_id: null, created_at: Date.now() }
-  await db.transaction(async m => {
+  await credentials.db.transaction(async m => {
     await m.getRepository(AgentEntity).insert(agent)
-    await credentials.put(m, { owner_id: agent.id, key: SESSION_CREDENTIAL, kind: 'session-database' }, databaseRecord(config))
+    await credentials.put(m, { owner_id: agent.id, key: SESSION_CREDENTIAL, kind: 'session-database' }, databaseRecord(sessionDatabase))
   })
   return agent
 }
@@ -24,6 +24,20 @@ export async function lockAgent(m: EntityManager, id: string) {
   return requireAgent(m, id)
 }
 
+function ownsSession(m: EntityManager, agentId: string, id: string) {
+  return m.getRepository(AgentSessionEntity).existsBy({ id, agent_id: agentId })
+}
+
+export function agentSessions(db: DatabaseAccess, agentId: string) {
+  return {
+    has: (id: string) => db.read(m => ownsSession(m, agentId, id)),
+    ids: () => db.read(async m => {
+      const rows = await m.getRepository(AgentSessionEntity).find({ where: { agent_id: agentId }, select: { id: true } })
+      return rows.map(row => row.id)
+    }),
+  }
+}
+
 export async function requireSession(m: EntityManager, agentId: string, id: string) {
-  if (!await m.getRepository(AgentSessionEntity).existsBy({ id, agent_id: agentId })) throw new PlatformError(404, 'Session not found')
+  if (!await ownsSession(m, agentId, id)) throw new PlatformError(404, 'Session not found')
 }

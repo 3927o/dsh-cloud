@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
-import { openPlatformDatabase, createAgent } from '@dsh-cloud/database'
+import { openPlatformDatabase, insertAgent } from '@dsh-cloud/database'
 import { SecretBox } from '@dsh-cloud/platform'
 import { BASE_VERSION, inspectProfile } from '@dsh-cloud/platform/profiles'
 import { AgentRuntime } from './runtime/index.ts'
@@ -18,8 +18,8 @@ try {
   const { slots, versions } = await inspectProfile(profileDir)
   const base = JSON.parse(await readFile(join(profileDir, 'node_modules/@dsh-cloud/profile-base/package.json'), 'utf8'))
   if (base.version !== BASE_VERSION) throw new Error(`Installed profile-base version mismatch: ${base.version}`)
-  const agent = await createAgent(platform, 'preflight')
-  runtime = new AgentRuntime({ profileDir, agentId: agent.id, db: platform.db, credentials: platform.credentials, slots, preflight: true,
+  const agent = await insertAgent(platform.credentials, config, 'preflight')
+  runtime = new AgentRuntime({ profileDir, agentId: agent.id, credentials: platform.credentials, slots, preflight: true,
     onLog: (level, message) => logs.push({ level, message }) })
   await runtime.init()
   process.send?.({ ok: true, slots, versions, logs })

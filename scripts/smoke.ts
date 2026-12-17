@@ -10,7 +10,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { credentialRef, credentialKey } from '@deepseek-ai/dsh-credentials'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { openPlatformDatabase, createAgent, outboxStore, RunRepository, VersionEntity } from '@dsh-cloud/database'
+import { SessionPersistenceNotFoundError } from '@deepseek-ai/dsh-session-persistence'
+import { openPlatformDatabase, outboxStore, RunRepository, VersionEntity } from '@dsh-cloud/database'
 import type { DatabaseConfig } from '@dsh-cloud/database-client'
 import { databaseRecord, SESSION_CREDENTIAL, SecretBox } from '@dsh-cloud/platform'
 import { BASE_VERSION } from '@dsh-cloud/platform/profiles'
@@ -19,7 +20,7 @@ import type { RunAccepted, RunSnapshot, RunStreamEvent } from '@dsh-cloud/contra
 import { AgentRunHandler } from '../apps/agent-worker/run-handler.ts'
 import { AgentRuntime } from '../apps/agent-worker/runtime/index.ts'
 import { ApiKeyService } from '../apps/api/services/api-keys.ts'
-import { createSession } from '../apps/api/services/agents.ts'
+import { createAgent, createSession } from '../apps/api/services/agents.ts'
 import { setCredential } from '../apps/api/services/credentials.ts'
 import { RunService } from '../apps/api/services/runs.ts'
 import { createServer } from '../apps/api/server.ts'
@@ -41,7 +42,7 @@ const { key } = await apiKeys.issue(agent.id)
 const headers = { authorization: `Bearer ${key}` }
 const sessionDatabase: DatabaseConfig = { type: 'sqlite', path: join(dir, 'sessions.sqlite') }
 await db.transaction(m => credentials.put(m, { owner_id: agent.id, key: SESSION_CREDENTIAL, kind: 'session-database' }, databaseRecord(sessionDatabase)))
-const runtime = new AgentRuntime({ profileDir, db, credentials, agentId: agent.id, slots: {} })
+const runtime = new AgentRuntime({ profileDir, credentials, agentId: agent.id, slots: {} })
 const server = await createServer({ ...platform, apiKeys, versions, runs: new RunService(db, async () => {}), adminKey: 'smoke-admin', logger: false })
 const failures: string[] = []
 const check = (ok: boolean, label: string) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${label}`); if (!ok) failures.push(label) }
@@ -60,11 +61,12 @@ try {
   const temporary = { type: 'sqlite' as const, path: join(dir, 'preflight.sqlite') }
   const temporaryPlatform = await openPlatformDatabase(temporary, secrets)
   const temporaryAgent = await createAgent(temporaryPlatform, 'preflight')
-  const preflight = new AgentRuntime({ profileDir, ...temporaryPlatform, agentId: temporaryAgent.id, slots: { sessions: {} }, preflight: true })
+  const preflight = new AgentRuntime({ profileDir, credentials: temporaryPlatform.credentials, agentId: temporaryAgent.id, slots: { sessions: {} }, preflight: true })
   try {
     await preflight.init()
     const slot = preflight.context.databases.get('sessions')
     await assert.rejects(slot.query('SELECT 1'), /预检期间不能访问业务数据库/)
+    await assert.rejects(slot.acquire(), /预检期间不能访问业务数据库/)
     check((await preflight.context.sessionPersistence.list()).length === 0, 'preflight keeps the sessions business slot separate from temporary persistence')
   } finally { await preflight.dispose(); await temporaryPlatform.db.close() }
 
@@ -97,7 +99,7 @@ try {
   assert.deepEqual(await credentials.get(other.id, SESSION_CREDENTIAL), databaseRecord(config))
   const foreign = await createSession(db, other.id)
   check((await fetch(`${address}/v1/sessions/${foreign.sessionId}/events`, { headers })).status === 404, 'API rejects another Agent’s session')
-  await assert.rejects(runtime.execute({ id: randomUUID(), sessionId: foreign.sessionId, input: 'x' }, new AbortController().signal, () => {}), /Session not found/)
+  await assert.rejects(runtime.execute({ id: randomUUID(), sessionId: foreign.sessionId, input: 'x' }, new AbortController().signal, () => {}), SessionPersistenceNotFoundError)
   const { sessionId } = await (await fetch(`${address}/v1/sessions`, { method: 'POST', headers })).json() as { sessionId: string }
   const post = (body: unknown) => fetch(`${address}/v1/sessions/${sessionId}/runs`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) })
   let lastRunId = ''
@@ -152,7 +154,7 @@ try {
   const stored = await runtime.context.sessionPersistence.stat(SessionId(sessionId))
   check(stored?.eventCount === history.events.length, `API and Worker see the same ${stored?.eventCount} events`)
 
-  const otherRuntime = new AgentRuntime({ profileDir, db, credentials, agentId: other.id, slots: {} })
+  const otherRuntime = new AgentRuntime({ profileDir, credentials, agentId: other.id, slots: {} })
   try {
     await otherRuntime.init()
     assert.equal(await otherRuntime.execute({ id: randomUUID(), sessionId: foreign.sessionId, input: 'other' },

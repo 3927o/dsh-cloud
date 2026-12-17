@@ -9,8 +9,11 @@ export async function migrateV6(runner: QueryRunner, secrets: SecretBox, config:
   const credentials = runner.manager.getRepository(CredentialEntity)
   const legacy = await credentials.findOneBy({ owner_id: 'platform', key: 'platform/sessions' })
   const record = legacy ? secrets.decrypt<GrantRecord>(legacy.ciphertext) : databaseRecord(config)
-  const agents = await runner.manager.getRepository(AgentEntity).find({ select: { id: true } })
-  // Insert only. A pre-existing plugin record with the same key must not be overwritten.
+  // MySQL may have already committed earlier batches. Leave unrelated keys to fail on insert.
+  const agents = await runner.manager.createQueryBuilder(AgentEntity, 'a')
+    .leftJoin('credentials', 'c', 'c.owner_id = a.id AND c.key = :key AND c.kind = :kind AND c.record_kind = :record',
+      { key: SESSION_CREDENTIAL, kind: 'session-database', record: 'grant' })
+    .where('c.owner_id IS NULL').select('a.id').getMany()
   for (let i = 0; i < agents.length; i += 200) {
     await credentials.insert(agents.slice(i, i + 200).map(({ id }) => encryptedCredential(secrets,
       { owner_id: id, key: SESSION_CREDENTIAL, kind: 'session-database' }, record)))

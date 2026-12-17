@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { hostname } from 'node:os'
-import type { DatabaseAccess, EntityManager } from '@dsh-cloud/database-client'
+import type { DatabaseConnection, DatabaseQuery } from '@dsh-cloud/profile-base'
 import { SessionRepository, type SessionRow, type WriterRow } from '@dsh-cloud/database/session'
 import { KNOWN_SESSION_EVENT_TYPES, SessionLogOffset, type SessionEvent, type SessionHeader, type SessionId } from '@deepseek-ai/dsh-session'
 import {
@@ -13,8 +13,8 @@ export const WRITER_LEASE_MS = 60_000
 
 /** DSH validation and ownership semantics; SQL lives in the shared Repository. */
 export class SessionStore {
-  private readonly db: DatabaseAccess
-  constructor(db: DatabaseAccess) { this.db = db }
+  private readonly db: DatabaseConnection
+  constructor(db: DatabaseConnection) { this.db = db }
   private async requireRow(repo: SessionRepository, id: SessionId): Promise<SessionRow> {
     const row = await repo.find(id)
     if (!row) throw new SessionPersistenceNotFoundError(id)
@@ -40,10 +40,10 @@ export class SessionStore {
     return { header: this.metadata(row).header, eventCount: row.event_count, revision: SessionPersistenceRevision(`${row.generation}:${row.event_count}`) }
   }
   stat(id: SessionId): Promise<SessionPersistenceSnapshot | undefined> {
-    return this.db.read(async manager => { const row = await new SessionRepository(manager).find(id); return row ? this.snapshot(row) : undefined })
+    return this.db.read(async tx => { const row = await new SessionRepository(tx).find(id); return row ? this.snapshot(row) : undefined })
   }
-  list(): Promise<readonly SessionPersistenceSnapshot[]> {
-    return this.db.read(async manager => (await new SessionRepository(manager).list()).map(row => this.snapshot(row)))
+  list(ids: string[]): Promise<readonly SessionPersistenceSnapshot[]> {
+    return this.db.read(async tx => (await new SessionRepository(tx).list(ids)).map(row => this.snapshot(row)))
   }
   async create(header: SessionHeader, inheritedEventCount?: number, initialEvents: readonly SessionEvent[] = []) {
     const snapshot = materializeCreateHeader(header)
@@ -53,15 +53,15 @@ export class SessionStore {
     const cut = SessionLogOffset(inheritedEventCount ?? 0)
     if (!snapshot.isSeeded && cut !== 0) throw new TypeError('Unseeded session inheritedEventCount must be 0')
     try {
-      return await this.db.transaction(async manager => {
-        const repo = new SessionRepository(manager)
+      return await this.db.transaction(async tx => {
+        const repo = new SessionRepository(tx)
         if (await repo.find(header.id)) throw new SessionAlreadyExistsError(header.id)
         await repo.insert({ id: header.id, header: JSON.stringify(snapshot), inherited_event_count: cut, event_count: 0, generation: randomUUID(), lock_version: 0 })
         const token = await this.claimWriter(repo, header.id)
         if (initialEvents.length) {
           assertContiguous(header.id, initialEvents, 0)
           validateStoredEvents(snapshot, [...initialEvents])
-          await repo.append(header.id, initialEvents.map(event => ({ session_id: header.id, seq: event.seq, event: JSON.stringify(event) })), initialEvents.length)
+          await repo.append(header.id, initialEvents.map(event => ({ seq: event.seq, event: JSON.stringify(event) })), initialEvents.length)
         }
         return { header: Object.freeze(snapshot), inheritedEventCount: cut, token }
       })
@@ -72,8 +72,8 @@ export class SessionStore {
     }
   }
   open(id: SessionId, write: boolean) {
-    const operation = async (manager: EntityManager) => {
-      const repo = new SessionRepository(manager)
+    const operation = async (tx: DatabaseQuery) => {
+      const repo = new SessionRepository(tx)
       if (write && !await repo.lock(id)) throw new SessionPersistenceNotFoundError(id)
       const row = await this.requireRow(repo, id)
       return { ...this.metadata(row), token: write ? await this.claimWriter(repo, id) : undefined }
@@ -88,7 +88,7 @@ export class SessionStore {
     const writer = await repo.writer(id)
     if (writer && writer.expires_at > Date.now() && this.processAlive(writer)) throw new SessionAlreadyOwnedError(id)
     const token = randomUUID()
-    await repo.claim({ session_id: id, token, hostname: hostname(), pid: process.pid, expires_at: Date.now() + WRITER_LEASE_MS })
+    await repo.claim({ session_id: id, token, hostname: hostname(), pid: process.pid, expires_at: Date.now() + WRITER_LEASE_MS }, !!writer)
     return token
   }
   private async renew(repo: SessionRepository, id: SessionId, token: string): Promise<void> {
@@ -96,22 +96,22 @@ export class SessionStore {
     if (!await repo.renew(id, token, now, now + WRITER_LEASE_MS)) throw new SessionOwnershipLostError(id)
   }
   renewWriter(id: SessionId, token: string): Promise<void> {
-    return this.db.transaction(async manager => {
-      const repo = new SessionRepository(manager)
+    return this.db.transaction(async tx => {
+      const repo = new SessionRepository(tx)
       await repo.lock(id)
       await this.renew(repo, id, token)
     })
   }
   releaseWriter(id: SessionId, token: string): Promise<void> {
-    return this.db.transaction(async manager => {
-      const repo = new SessionRepository(manager)
+    return this.db.transaction(async tx => {
+      const repo = new SessionRepository(tx)
       await repo.lock(id)
       await repo.release(id, token)
     })
   }
   read(id: SessionId) {
-    return this.db.read(async manager => {
-      const repo = new SessionRepository(manager)
+    return this.db.read(async tx => {
+      const repo = new SessionRepository(tx)
       const row = await this.requireRow(repo, id)
       const metadata = this.metadata(row)
       const records = await repo.events(id)
@@ -133,14 +133,14 @@ export class SessionStore {
     for (const event of batch) {
       if (!KNOWN_SESSION_EVENT_TYPES.has(event.type)) throw new Error(`Custom SessionEvent is not supported: ${event.type}`)
     }
-    return this.db.transaction(async manager => {
-      const repo = new SessionRepository(manager)
+    return this.db.transaction(async tx => {
+      const repo = new SessionRepository(tx)
       await repo.lock(id)
       await this.renew(repo, id, token)
       const row = await this.requireRow(repo, id)
       assertContiguous(id, batch, row.event_count)
       validateStoredEvents(this.metadata(row).header, [...batch])
-      await repo.append(id, batch.map(event => ({ session_id: id, seq: event.seq, event: JSON.stringify(event) })), row.event_count + batch.length)
+      await repo.append(id, batch.map(event => ({ seq: event.seq, event: JSON.stringify(event) })), row.event_count + batch.length)
     })
   }
 }

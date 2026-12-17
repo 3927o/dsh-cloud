@@ -1,7 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis'
+import type { Database } from '@dsh-cloud/profile-base'
 import type { SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import {
-  SessionHandleClosedError, SessionPersistence,
+  SessionHandleClosedError, SessionPersistence, SessionPersistenceNotFoundError,
   type SessionAccess, type SessionHandle,
   type SessionPersistenceCreateOptions, type SessionPersistenceOpenOptions,
   type SessionPersistenceStatOptions, type SessionPersistenceListOptions,
@@ -9,19 +10,26 @@ import {
 import { SessionStore, WRITER_LEASE_MS } from './session-store.ts'
 import { DatabaseSessionHandle } from './session-handle.ts'
 
+interface SessionScope {
+  has(id: string): Promise<boolean>
+  ids(): Promise<string[]>
+}
+
 /** DSH persistence plugin; Agent creation/resume uses this service unchanged. */
 export default class DatabaseSessionPersistence extends SessionPersistence {
   static inject = ['databases']
-  private readonly database: SessionStore
-  private readonly handles = new Set<DatabaseSessionHandle>()
+  private readonly scope: SessionScope
+  private readonly database: Database
+  private readonly handles = new Map<DatabaseSessionHandle, () => void>()
   private readonly writers = new Map<SessionId, DatabaseSessionHandle>()
   private readonly heartbeat: NodeJS.Timeout
   private closing?: Promise<void>
   private readonly opening = new Set<Promise<SessionHandle>>()
 
-  constructor(ctx: Context) {
+  constructor(ctx: Context, scope: SessionScope) {
     super(ctx)
-    this.database = new SessionStore(ctx.databases.get('sessions'))
+    this.scope = scope
+    this.database = ctx.databases.get('sessions')
     ctx.on('session/event', (session, event) => this.writers.get(session.id)?.enqueueLive(event))
     ctx.on('session/flush', session => this.writers.get(session.id)?.flush())
     ctx.on('session/disposed', session => {
@@ -38,42 +46,60 @@ export default class DatabaseSessionPersistence extends SessionPersistence {
     if (this.closing) throw new Error('Database session persistence is shutting down')
   }
 
-  private track(operation: () => Promise<SessionHandle>): Promise<SessionHandle> {
-    const pending = operation()
+  private async requireSession(id: SessionId) {
+    if (!await this.scope.has(id)) throw new SessionPersistenceNotFoundError(id)
+  }
+
+  private track(pending: Promise<SessionHandle>) {
     this.opening.add(pending)
     void pending.finally(() => this.opening.delete(pending)).catch(() => {})
     return pending
   }
 
+  private async connect(id: SessionId, access: SessionAccess, signal: AbortSignal | undefined,
+    operation: (store: SessionStore) => ReturnType<SessionStore['open']>) {
+    this.assertOpen()
+    signal?.throwIfAborted()
+    if (access !== 'read' && access !== 'write') throw new TypeError('Session access must be read or write')
+    await this.requireSession(id)
+    const connection = await this.database.acquire()
+    const store = new SessionStore(connection)
+    let handle: DatabaseSessionHandle
+    try {
+      const { header, inheritedEventCount, token } = await operation(store)
+      handle = new DatabaseSessionHandle(store, header, inheritedEventCount, access, token, this)
+    } catch (error) {
+      connection.release()
+      throw error
+    }
+    this.handles.set(handle, connection.release)
+    if (access === 'write') this.writers.set(id, handle)
+    // Disposal waits for pending opens, then closes all registered handles.
+    this.assertOpen()
+    return handle
+  }
+
   create(header: SessionHeader, options?: SessionPersistenceCreateOptions): Promise<SessionHandle> {
-    return this.track(async () => {
-      this.assertOpen()
-      options?.signal?.throwIfAborted()
-      const { header: stored, inheritedEventCount, token } = await this.database.create(header, options?.inheritedEventCount, options?.parentSource?.events)
-      return this.adopt(new DatabaseSessionHandle(this.database, stored, inheritedEventCount, 'write', token, this))
-    })
+    return this.track(this.connect(header.id, 'write', options?.signal, async store => {
+      if (options?.parentSource) await this.requireSession(options.parentSource.sessionId)
+      return store.create(header, options?.inheritedEventCount, options?.parentSource?.events)
+    }))
   }
 
   open(id: SessionId, access: SessionAccess, options?: SessionPersistenceOpenOptions): Promise<SessionHandle> {
-    return this.track(async () => {
-      this.assertOpen()
-      options?.signal?.throwIfAborted()
-      if (access !== 'read' && access !== 'write') throw new TypeError('Session access must be read or write')
-      const { header, inheritedEventCount, token } = await this.database.open(id, access === 'write')
-      return this.adopt(new DatabaseSessionHandle(this.database, header, inheritedEventCount, access, token, this))
-    })
+    return this.track(this.connect(id, access, options?.signal, store => store.open(id, access === 'write')))
   }
 
   async stat(id: SessionId, options?: SessionPersistenceStatOptions) {
     this.assertOpen()
     options?.signal?.throwIfAborted()
-    return this.database.stat(id)
+    if (await this.scope.has(id)) return new SessionStore(this.database).stat(id)
   }
 
   async list(options?: SessionPersistenceListOptions) {
     this.assertOpen()
     options?.signal?.throwIfAborted()
-    return this.database.list()
+    return new SessionStore(this.database).list(await this.scope.ids())
   }
 
   async flush(): Promise<void> {
@@ -84,14 +110,8 @@ export default class DatabaseSessionPersistence extends SessionPersistence {
     if (failures.length) throw new AggregateError(failures, 'Database session flush failed')
   }
 
-  private async adopt(handle: DatabaseSessionHandle): Promise<SessionHandle> {
-    if (this.closing) { await handle.close(); throw new Error('Session persistence is shutting down') }
-    this.handles.add(handle)
-    if (handle.access === 'write') this.writers.set(handle.id, handle)
-    return handle
-  }
-
   release(handle: DatabaseSessionHandle): void {
+    this.handles.get(handle)?.()
     this.handles.delete(handle)
     if (this.writers.get(handle.id) === handle) this.writers.delete(handle.id)
   }
@@ -106,7 +126,7 @@ export default class DatabaseSessionPersistence extends SessionPersistence {
     return this.closing ??= (async () => {
       clearInterval(this.heartbeat)
       await Promise.allSettled([...this.opening])
-      const results = await Promise.allSettled([...this.handles].map(handle => handle.close()))
+      const results = await Promise.allSettled([...this.handles.keys()].map(handle => handle.close()))
       const failures = results.filter(result => result.status === 'rejected').map(result => (result as PromiseRejectedResult).reason)
       if (failures.length) throw new AggregateError(failures, 'Session disposal failed')
     })()

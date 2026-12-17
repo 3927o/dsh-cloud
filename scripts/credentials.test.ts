@@ -7,10 +7,11 @@ import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import { credentialKey, credentialRef } from '@deepseek-ai/dsh-credentials'
-import { createAgent, CredentialEntity, openPlatformDatabase, VersionEntity } from '@dsh-cloud/database'
+import { CredentialEntity, openPlatformDatabase, VersionEntity } from '@dsh-cloud/database'
 import { databaseKey, databaseRecord, databaseSlot, SESSION_CREDENTIAL, SecretBox } from '@dsh-cloud/platform'
 import PlatformCredentials from '../apps/agent-worker/plugins/credentials.ts'
 import Databases from '../apps/agent-worker/plugins/databases.ts'
+import { createAgent } from '../apps/api/services/agents.ts'
 import { listCredentials, setCredential } from '../apps/api/services/credentials.ts'
 import { editDatabase, listDatabases, setDatabase } from '../apps/api/services/databases.ts'
 import { VersionService } from '../apps/api/services/versions.ts'
@@ -218,4 +219,35 @@ test('a key collision rolls back the SQLite migration instead of replacing a plu
   assert.equal(original.prepare('SELECT ref FROM credentials').get()?.ref, 'orders')
   assert.equal(original.prepare('SELECT key FROM agent_credential_records').get()?.key, 'databases/orders')
   original.close()
+})
+
+test('v6 can resume after a committed batch without replacing any existing records', async t => {
+  const { open } = await fixture(t)
+  const old = await open()
+  const first = await createAgent(old, 'first')
+  const second = await createAgent(old, 'second')
+  const previous = databaseRecord({ type: 'sqlite', path: 'old.sqlite' })
+  await old.db.transaction(async m => {
+    await m.getRepository(CredentialEntity).delete({ owner_id: second.id, key: SESSION_CREDENTIAL })
+    await old.credentials.put(m, { owner_id: 'platform', key: 'platform/sessions', kind: 'session-database' }, previous)
+    await m.query("UPDATE dsh_cloud_schema_versions SET version = 5 WHERE name = 'business'")
+  })
+  await old.db.close()
+  const { credentials } = await open()
+  assert.deepEqual(await credentials.get(first.id, SESSION_CREDENTIAL), databaseRecord(old.config))
+  assert.deepEqual(await credentials.get(second.id, SESSION_CREDENTIAL), previous)
+  assert.equal(await credentials.get('platform', 'platform/sessions'), undefined)
+})
+
+test('v6 refuses to replace a plugin record at the reserved session key', async t => {
+  const { open } = await fixture(t)
+  const old = await open()
+  const { id } = await createAgent(old, 'collision')
+  const plugin = { kind: 'grant' as const, payload: 'owned by a plugin' }
+  await old.db.transaction(async m => {
+    await old.credentials.put(m, { owner_id: id, kind: null, key: SESSION_CREDENTIAL }, plugin)
+    await m.query("UPDATE dsh_cloud_schema_versions SET version = 5 WHERE name = 'business'")
+  })
+  await assert.rejects(open(), /UNIQUE constraint/)
+  assert.deepEqual(await old.credentials.get(id, SESSION_CREDENTIAL), plugin)
 })

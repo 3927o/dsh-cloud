@@ -5,7 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { postgres } from './drivers/postgres.ts'
 import { mysql } from './drivers/mysql.ts'
 import { sqlite } from './drivers/sqlite.ts'
-import type { DatabaseClient, DatabaseConfig, DatabaseModels, DatabaseOptions, EntityManager } from './types.ts'
+import type { DatabaseClient, DatabaseConfig, DatabaseOptions, EntityManager } from './types.ts'
 
 // SQLite has one connection per DataSource. Serialize access across clients opening
 // the same file in this process, including reads, so no operation joins another tx.
@@ -17,9 +17,7 @@ async function exclusive<T>(key: string, work: () => Promise<T>): Promise<T> {
   try { return await pending } finally { if (sqliteQueues.get(key) === pending) sqliteQueues.delete(key) }
 }
 
-export function createDatabase(config: DatabaseConfig, options: DatabaseOptions & { models: DatabaseModels }): Promise<DatabaseClient<EntityManager>>
-export function createDatabase(config: DatabaseConfig, options?: DatabaseOptions): Promise<DatabaseClient>
-export async function createDatabase(config: DatabaseConfig, { models, readonly = false, probe }: DatabaseOptions = {}): Promise<DatabaseClient | DatabaseClient<EntityManager>> {
+export async function createDatabase(config: DatabaseConfig, { models, readonly = false, probe }: DatabaseOptions = {}): Promise<DatabaseClient> {
   if (config.type !== 'sqlite' && (!config.url || !Number.isInteger(config.poolSize ?? 10) || (config.poolSize ?? 10) < 1)) {
     throw new Error('Database URL and positive integer poolSize are required')
   }
@@ -114,11 +112,11 @@ export async function createDatabase(config: DatabaseConfig, { models, readonly 
     void pending.finally(() => active.delete(pending)).catch(() => {})
     return pending
   }
-  const client: DatabaseClient<EntityManager> = {
+  return {
     type: config.type, readonly,
-    query: (sql, params) => execute(manager => manager.query(sql, params), !readonly),
-    read: operation => execute(operation, false),
-    transaction: operation => execute(operation, true),
+    query: (text, params) => execute(manager => manager.query(text, params), !readonly),
+    read: fn => execute(fn, false),
+    transaction: fn => execute(fn, true),
     close() {
       closing = true
       return closed ??= (async () => {
@@ -127,12 +125,4 @@ export async function createDatabase(config: DatabaseConfig, { models, readonly 
       })()
     },
   }
-  if (models) return client
-  // SQL-only slots expose the transaction's query function, never the underlying pool.
-  const sql = (manager: EntityManager) => ({ query: manager.query.bind(manager) })
-  return {
-    ...client,
-    read: fn => client.read(manager => fn(sql(manager))),
-    transaction: fn => client.transaction(manager => fn(sql(manager))),
-  } satisfies DatabaseClient
 }

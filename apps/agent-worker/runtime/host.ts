@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { auditStartupEntries } from '@deepseek-ai/dsh-app-boot'
-import type { CredentialRepository } from '@dsh-cloud/database'
+import { agentSessions, requireBindings, type CredentialRepository } from '@dsh-cloud/database'
 import { sessionModels } from '@dsh-cloud/database/session'
 import { databaseKey, SESSION_CREDENTIAL } from '@dsh-cloud/platform'
 import type { Database, DatabaseSlots } from '@dsh-cloud/profile-base'
@@ -11,11 +11,13 @@ import Databases, { DatabaseService } from '../plugins/databases.ts'
 export interface HostConfig { agentId: string; credentials: CredentialRepository; slots: DatabaseSlots; preflight?: boolean }
 
 export async function prepareHost(ctx: Context, { credentials, agentId, slots, preflight }: HostConfig): Promise<void> {
+  const names = Object.keys(slots)
+  if (!preflight && names.length) await credentials.db.read(m => requireBindings(m, agentId, names))
   await ctx.plugin(PlatformCredentials, { credentials, agentId })
   // A Profile may declare its own "sessions" slot.
   const host = ctx.isolate('databases')
-  await host.plugin(Databases, { sessions: { credential: SESSION_CREDENTIAL, models: sessionModels } })
-  await host.plugin(DatabaseSessionPersistence)
+  await host.plugin(Databases, { sessions: { credential: SESSION_CREDENTIAL, refresh: true, models: sessionModels } })
+  await host.plugin(DatabaseSessionPersistence, agentSessions(credentials.db, agentId))
   if (preflight) return preparePreflightDatabases(ctx, slots)
   const bindings = Object.fromEntries(Object.entries(slots).map(([name, { readonly }]) =>
     [name, { credential: databaseKey(name), readonly }]))
@@ -27,7 +29,7 @@ function preparePreflightDatabases(ctx: Context, slots: DatabaseSlots) {
   const databases = new Map<string, Database>()
   for (const name of Object.keys(slots)) {
     const unavailable = async () => { throw new Error(`预检期间不能访问业务数据库：${name}`) }
-    databases.set(name, { type: 'postgres', readonly: true, query: unavailable, read: unavailable, transaction: unavailable })
+    databases.set(name, { type: 'postgres', readonly: true, acquire: unavailable, query: unavailable, read: unavailable, transaction: unavailable })
   }
   new DatabaseService(ctx, databases)
 }

@@ -111,7 +111,7 @@ npm run smoke
 ```
 
 - `npm run profiles:prepare`：打包本地 `packages/profile-base` 生成 tarball 并放入 `examples/echo-agent/vendor/`，同时更新示例的 `pnpm-lock.yaml`（待基础包发布至 npm 后可移除示例中的 override）。
-- `node --test scripts/credentials.test.ts` 验证凭据迁移、Agent 隔离、事务更新及业务库绑定。
+- `node --test scripts/*.test.ts` 验证凭据迁移、Agent 隔离、事务更新、业务库绑定和连接回收。
 - `npm run smoke` 使用独立的临时 SQLite 平台库和会话库，进程内直接派发 Outbox 任务，无需 Redis。覆盖预检隔离、Worker 重启后续聊、API 历史读取、幂等冲突、并发互斥与 SSE 续传。
 
 #### 3. 环境变量配置
@@ -134,7 +134,9 @@ npm run smoke
 | `CORS_ORIGINS` | 否 | 空 | 允许跨域的 Origin，逗号分隔。 |
 | `DSH_CLOUD_ENV_FILE` | 否 | 项目根目录 `.env` | 可选，指定自定义环境变量文件路径。 |
 
-**默认会话库**　创建 Agent 时，平台在同一事务中将平台库的连接配置加密写入该 Agent 的 `database/sessions`。每个 Agent 有独立的凭据，默认共用同一个物理数据库。Worker 启动和 API 查询历史时都读取所属 Agent 的这条记录。API 在进程内按连接配置复用连接池。
+**默认会话库**　创建 Agent 时，平台在同一事务中将平台库的连接配置加密写入该 Agent 的 `database/sessions`。每个 Agent 有独立的凭据，默认共用同一个物理数据库。平台通过 `agent_sessions` 判断会话归属。API 和持久化插件都只允许访问当前 Agent 的会话。
+
+**会话库配置生效时机**　每次 API 查询历史，或 Worker 创建、打开、查询会话时，都会读取当前 Agent 的凭据。已打开的会话句柄在关闭前继续使用原库。换库不会迁移历史数据，重开会话也不会按会话 ID 回查旧库。API 和 Worker 各自复用连接池，空闲一分钟后回收。
 
 **凭据存储**　`credentials` 表以 `(owner_id, key)` 为主键。平台分类 `kind` 与 DSH 记录类型 `record_kind` 分开存储。数据库连接配置和只读标志都保存在加密的 `GrantRecord.payload` 中。
 
@@ -169,7 +171,7 @@ npm run start:supervisor
 - **配置生效时机**：
   - Agent 密钥变更后，Worker 下次解析时即生效。
   - 业务库绑定变更：在 Worker 启动时建立连接池，**需重启对应 Worker 生效**。
-- **数据库升级**　升级前停止旧进程。备份平台库并沿用原 `PLATFORM_MASTER_KEY`。v5 将旧密钥、插件记录和数据库绑定迁入 `credentials`，写入成功后移除旧表。v6 将原平台会话库凭据复制给所有已有 Agent，随后删除全局记录。若没有旧凭据则使用平台库配置。升级只迁移凭据，历史会话留在原库。键冲突时需要先处理冲突再重试。早期仅通过环境变量配置的独立会话库不会自动接入。v1 历史数据仍归入 `legacy` Agent。
+- **数据库升级**　升级前停止旧进程。备份平台库并沿用原 `PLATFORM_MASTER_KEY`。v5 将旧密钥、插件记录和数据库绑定迁入 `credentials`，写入成功后移除旧表。v6 将原平台会话库凭据复制给已有 Agent，随后删除全局记录。中断后可重试，已写入的会话凭据会保留。若没有旧凭据则使用平台库配置。升级只迁移凭据，历史会话留在原库。键冲突时需要先处理冲突再重试。早期仅通过环境变量配置的独立会话库不会自动接入。v1 历史数据仍归入 `legacy` Agent。
 
 ---
 

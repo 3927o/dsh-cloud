@@ -27,7 +27,7 @@ export async function openPlatformDatabase(config: DatabaseConfig, secrets: Secr
 
 export * from './agent-repository.ts'
 export * from './version-repository.ts'
-export { CredentialRepository }
+export { CredentialRepository, boundSlots, requireBindings } from './credential-repository.ts'
 export { RunRepository, RunOwnershipLostError, toSnapshot, type TimedEvent, type RunRow } from './run-repository.ts'
 export { OutboxRepository, outboxStore } from './outbox-repository.ts'
 export * from './platform-entities.ts'

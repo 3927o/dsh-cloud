@@ -4,10 +4,9 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { extract } from 'tar'
-import { AgentEntity, VersionEntity, lockAgent, requireAgent, type VersionRow } from '@dsh-cloud/database'
+import { AgentEntity, VersionEntity, lockAgent, requireAgent, requireBindings, type VersionRow } from '@dsh-cloud/database'
 import type { DatabaseAccess } from '@dsh-cloud/database-client'
 import { PlatformError } from '@dsh-cloud/platform'
-import { boundSlots } from './databases.ts'
 import { BASE_VERSION, auditProfile, copyProfile, type ProfileCheck } from '@dsh-cloud/platform/profiles'
 import type { DatabaseSlots } from '@dsh-cloud/profile-base'
 
@@ -57,9 +56,7 @@ export class VersionService {
       await lockAgent(m, agentId)
       const version = await m.getRepository(VersionEntity).findOneBy({ id: versionId, agent_id: agentId, status: 'ready' })
       if (!version) throw new PlatformError(409, 'Version is not ready')
-      const bound = await boundSlots(m, agentId)
-      const missing = Object.keys(JSON.parse(version.databases)).find(slot => !bound.some(row => row.slot === slot))
-      if (missing) throw new PlatformError(409, `Database slot is not bound: ${missing}`)
+      await requireBindings(m, agentId, Object.keys(JSON.parse(version.databases)))
       await m.getRepository(AgentEntity).update({ id: agentId }, { active_version_id: versionId })
     })
   }

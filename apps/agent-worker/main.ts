@@ -41,7 +41,7 @@ try {
   const profileDir = join(temp, 'profile')
   await copyProfile(version.artifact_path, profileDir)
   const { slots } = await readProfile(profileDir)
-  runtime = new AgentRuntime({ profileDir, agentId, db, credentials, slots })
+  runtime = new AgentRuntime({ profileDir, agentId, credentials, slots })
   await runtime.init()
   const handler = new AgentRunHandler(db, runtime)
   channel = new CancelChannel(redis)

@@ -1,8 +1,7 @@
 import { IsNull } from 'typeorm'
-import { requireAgent, workerVersions, AgentEntity, ApiKeyEntity, CredentialEntity, RunEntity, VersionEntity } from '@dsh-cloud/database'
+import { boundSlots, requireAgent, workerVersions, AgentEntity, ApiKeyEntity, CredentialEntity, RunEntity, VersionEntity } from '@dsh-cloud/database'
 import type { DatabaseSlots } from '@dsh-cloud/profile-base'
 import type { DatabaseAccess } from '@dsh-cloud/database-client'
-import { boundSlots } from './databases.ts'
 
 export function listAgents(db: DatabaseAccess, id?: string) {
   return db.read(async m => {
