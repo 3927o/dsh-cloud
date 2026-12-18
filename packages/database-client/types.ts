@@ -1,4 +1,4 @@
-import type { DataSourceOptions, EntityManager, EntitySchema, QueryRunner } from 'typeorm'
+import type { EntityManager, EntitySchema, QueryRunner } from 'typeorm'
 
 export type ServerDatabaseConfig = { type: 'postgres' | 'mysql'; url: string; poolSize?: number }
 export type DatabaseConfig = ServerDatabaseConfig | { type: 'sqlite'; path: string }
@@ -34,5 +34,4 @@ export interface DatabaseOptions {
   readonly?: boolean
   probe?: boolean
 }
-export type DriverOptions = DataSourceOptions
 export type { EntityManager, EntitySchema, QueryRunner } from 'typeorm'

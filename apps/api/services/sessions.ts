@@ -1,10 +1,11 @@
 import { requireSession, type CredentialRepository } from '@dsh-cloud/database'
 import { sessionModels, SessionRepository } from '@dsh-cloud/database/session'
 import { DatabasePool } from '@dsh-cloud/database-client'
+import { platformDrivers } from '@dsh-cloud/database/drivers'
 import { databaseCredential, SESSION_CREDENTIAL } from '@dsh-cloud/platform'
 
 export function sessionHistory(credentials: CredentialRepository) {
-  const pool = new DatabasePool(sessionModels)
+  const pool = new DatabasePool(platformDrivers, sessionModels)
   return {
     async events(agentId: string, sessionId: string, after: number, limit?: number) {
       const target = await credentials.db.read(async m => {

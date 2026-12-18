@@ -80,7 +80,8 @@ flowchart LR
 - `packages/profile-base`：可发布基础 bundle、共同启动函数 `bootProfile`、Run Context 与业务库接口类型。
 - `packages/platform` 提供加解密、数据库凭据格式与键名规则、Profile 静态检查等共享能力。
 - `packages/database` 按 `platform` 和 `session` 组织实体与仓储，`migrations` 管理数据库升级。
-- `packages/database-client` 封装 PostgreSQL、SQLite、MySQL 驱动与连接生命周期。
+- `packages/database-client` 提供驱动注册表、统一 SQL 接口和连接池，按引擎、目标配置与只读标志复用连接。
+- `packages/database-driver-postgres`、`packages/database-driver-mysql` 和 `packages/database-driver-sqlite` 分别管理引擎依赖、事务、只读访问与建表锁。
 - `packages/queue`：BullMQ 队列发布/消费封装与 Redis 取消频道。
 - `packages/config` & `packages/contracts`：环境变量加载与跨进程契约类型。
 - `examples/echo-agent`：最小无密钥示例 Profile（内置 `echo` 模型适配器，适合联调与冒烟验证）。
@@ -148,6 +149,8 @@ npm run smoke
 | Agent ID | `database/sessions` | session-database | grant |
 
 Worker 为当前 Agent 注册一个 `credentials` 服务。`resolve()` 读取字符串密钥，`readRecord()` 读取结构化记录。数据库插件用 `readRecord()` 获取连接配置。业务库键中的 `-` 和 `_` 分别编码为 `--` 和 `-u`，Profile 和管理 API 仍使用原始槽位名。
+
+`packages/database/drivers.ts` 集中列出平台支持的驱动。API、Supervisor 与 Worker 启动时直接使用这份清单访问平台库。Worker 还通过 Cordis 为每个运行时注册同一组驱动，供 `databases` 按槽位配置选择。注册驱动不会授予槽位访问权，Profile 无需安装驱动。
 
 宿主在两个 Cordis 上下文中注册同一个 `databases` 插件。持久化插件通过 `ctx.databases.get('sessions')` 获取会话库。Profile 可以声明同名业务库，其凭据键为 `databases/sessions`。两个槽位相互独立，业务库不会初始化会话表。**插件仍可通过 `readRecord()` 读取本 Agent 的会话库凭据，默认配置中包含平台库连接信息。**
 

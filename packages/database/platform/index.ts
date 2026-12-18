@@ -1,4 +1,5 @@
-import { createDatabase, type DatabaseConfig, type DatabaseModels } from '@dsh-cloud/database-client'
+import type { DatabaseConfig, DatabaseModels } from '@dsh-cloud/database-client'
+import { platformDrivers } from '../drivers.ts'
 import type { SecretBox } from '@dsh-cloud/platform'
 import { platformEntities } from './entities.ts'
 import { CredentialRepository } from './credential-repository.ts'
@@ -21,7 +22,7 @@ export async function openPlatformDatabase(config: DatabaseConfig, secrets: Secr
       })
     },
   }
-  const db = await createDatabase(config, { models })
+  const db = await platformDrivers.open(config, { models })
   return { config, db, credentials: new CredentialRepository(db, secrets) }
 }
 

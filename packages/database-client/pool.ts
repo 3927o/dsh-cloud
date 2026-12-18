@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { createDatabase } from './create.ts'
+import type { DatabaseRegistry } from './registry.ts'
 import type { DatabaseClient, DatabaseConfig, DatabaseConnection, DatabaseModels, DatabaseQuery, EntityManager } from './types.ts'
 
 interface Target { config: DatabaseConfig; readonly: boolean }
@@ -7,11 +7,6 @@ interface Entry {
   client: Promise<DatabaseClient>
   users: number
   timer?: NodeJS.Timeout
-}
-
-function keyOf({ config, readonly }: Target) {
-  const target = config.type === 'sqlite' ? [config.path] : [config.url, config.poolSize ?? 10]
-  return createHash('sha256').update(JSON.stringify([config.type, ...target, readonly])).digest('hex')
 }
 
 function sqlConnection(client: DatabaseClient): DatabaseConnection {
@@ -31,20 +26,23 @@ function sqlConnection(client: DatabaseClient): DatabaseConnection {
 /** One cache per model set. A lease pins the target, not a physical driver connection. */
 export class DatabasePool {
   private readonly entries = new Map<string, Entry>()
+  private readonly drivers: DatabaseRegistry
   private readonly models?: (config: DatabaseConfig) => DatabaseModels
   private closed = false
 
-  constructor(models?: (config: DatabaseConfig) => DatabaseModels) {
+  constructor(drivers: DatabaseRegistry, models?: (config: DatabaseConfig) => DatabaseModels) {
+    this.drivers = drivers
     this.models = models
   }
 
   async acquire(target: Target): Promise<DatabaseConnection & { release(): void }> {
     if (this.closed) throw new Error('Database pool is closing')
-    const key = keyOf(target)
     const { config, readonly } = target
+    const resolved = this.drivers.resolve(config)
+    const key = createHash('sha256').update(JSON.stringify([config.type, ...resolved.key, readonly])).digest('hex')
     let entry = this.entries.get(key)
     if (!entry) {
-      const client = createDatabase(config, { readonly, models: this.models?.(config) })
+      const client = resolved.open({ readonly, models: this.models?.(config) })
       entry = { client, users: 0 }
       this.entries.set(key, entry)
       client.catch(() => this.entries.delete(key))
@@ -56,7 +54,7 @@ export class DatabasePool {
     const release = () => {
       if (released) return
       released = true
-      if (--entry.users || this.closed || (config.type === 'sqlite' && config.path === ':memory:')) return
+      if (--entry.users || this.closed || resolved.keepAlive) return
       entry.timer = setTimeout(() => {
         this.entries.delete(key)
         void client.close().catch(error => console.warn('Idle database close failed', error))

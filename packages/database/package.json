@@ -5,13 +5,17 @@
   "type": "module",
   "exports": {
     ".": "./platform/index.ts",
-    "./session": "./session/index.ts"
+    "./session": "./session/index.ts",
+    "./drivers": "./drivers.ts"
   },
   "dependencies": {
     "@deepseek-ai/dsh-credentials": "0.2.3-alpha.3",
     "@dsh-cloud/platform": "*",
     "@dsh-cloud/contracts": "*",
     "@dsh-cloud/database-client": "*",
+    "@dsh-cloud/database-driver-postgres": "*",
+    "@dsh-cloud/database-driver-mysql": "*",
+    "@dsh-cloud/database-driver-sqlite": "*",
     "typeorm": "1.1.2"
   }
 }

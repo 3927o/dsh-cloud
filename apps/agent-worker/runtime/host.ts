@@ -2,10 +2,12 @@ import type { Context } from '@deepseek-ai/cordis'
 import { auditStartupEntries } from '@deepseek-ai/dsh-app-boot'
 import { agentSessions, requireBindings, type CredentialRepository } from '@dsh-cloud/database'
 import { sessionModels } from '@dsh-cloud/database/session'
+import { builtInDrivers } from '@dsh-cloud/database/drivers'
 import { databaseKey, SESSION_CREDENTIAL } from '@dsh-cloud/platform'
 import type { Database, DatabaseSlots } from '@dsh-cloud/profile-base'
 import DatabaseSessionPersistence from '../plugins/session-persistence-database/index.ts'
 import PlatformCredentials from '../plugins/credentials.ts'
+import { registerDatabaseDrivers } from '../plugins/database-drivers.ts'
 import Databases, { DatabaseService } from '../plugins/databases.ts'
 
 export interface HostConfig { agentId: string; credentials: CredentialRepository; slots: DatabaseSlots; preflight?: boolean }
@@ -14,14 +16,17 @@ export async function prepareHost(ctx: Context, { credentials, agentId, slots, p
   const names = Object.keys(slots)
   if (!preflight && names.length) await credentials.db.read(m => requireBindings(m, agentId, names))
   await ctx.plugin(PlatformCredentials, { credentials, agentId })
+  const drivers = await registerDatabaseDrivers(ctx, builtInDrivers)
   // A Profile may declare its own "sessions" slot.
   const host = ctx.isolate('databases')
-  await host.plugin(Databases, { sessions: { credential: SESSION_CREDENTIAL, refresh: true, models: sessionModels } })
+  await host.plugin(Databases, { drivers, bindings: {
+    sessions: { credential: SESSION_CREDENTIAL, refresh: true, models: sessionModels },
+  } })
   await host.plugin(DatabaseSessionPersistence, agentSessions(credentials.db, agentId))
   if (preflight) return preparePreflightDatabases(ctx, slots)
   const bindings = Object.fromEntries(Object.entries(slots).map(([name, { readonly }]) =>
     [name, { credential: databaseKey(name), readonly }]))
-  await ctx.plugin(Databases, bindings)
+  await ctx.plugin(Databases, { drivers, bindings })
 }
 
 // During upload the Profile may resolve its slots, but cannot query live data.

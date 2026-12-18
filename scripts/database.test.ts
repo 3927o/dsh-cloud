@@ -4,12 +4,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { DatabasePool } from '@dsh-cloud/database-client'
+import { platformDrivers } from '@dsh-cloud/database/drivers'
 import { sessionModels } from '@dsh-cloud/database/session'
 
 test('all slots expose the same SQL transaction and roll back failed writes', async () => {
   const target = { config: { type: 'sqlite' as const, path: ':memory:' }, readonly: false }
   for (const models of [undefined, sessionModels]) {
-    const pool = new DatabasePool(models)
+    const pool = new DatabasePool(platformDrivers, models)
     try {
       await pool.use(target, async db => {
         assert.equal('orm' in db, false)
@@ -30,7 +31,7 @@ test('concurrent opens share initialization, retry failures and evict only idle 
   const dir = await mkdtemp(join(tmpdir(), 'dsh-pool-'))
   const target = { config: { type: 'sqlite' as const, path: join(dir, 'db.sqlite') }, readonly: false }
   let opens = 0
-  const pool = new DatabasePool(() => ({
+  const pool = new DatabasePool(platformDrivers, () => ({
     entities: [],
     async initialize() { if (++opens === 1) throw new Error('failed to initialize') },
   }))

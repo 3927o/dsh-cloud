@@ -1,6 +1,6 @@
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { CredentialKey } from '@deepseek-ai/dsh-credentials'
-import { DatabasePool, type DatabaseConfig, type DatabaseModels } from '@dsh-cloud/database-client'
+import { DatabasePool, type DatabaseConfig, type DatabaseModels, type DatabaseRegistry } from '@dsh-cloud/database-client'
 import type { Database } from '@dsh-cloud/profile-base'
 import { databaseCredential } from '@dsh-cloud/platform'
 
@@ -22,8 +22,8 @@ export class DatabaseService extends Service {
   }
 }
 
-async function mount(ctx: Context, name: string, slot: Slot): Promise<Database> {
-  const pool = new DatabasePool(slot.models)
+async function mount(ctx: Context, drivers: DatabaseRegistry, name: string, slot: Slot): Promise<Database> {
+  const pool = new DatabasePool(drivers, slot.models)
   ctx.effect(() => () => pool.close(), `close database ${name}`)
   async function resolve() {
     const binding = 'credential' in slot ? databaseCredential(await ctx.credentials.readRecord(slot.credential)) : slot
@@ -47,9 +47,11 @@ async function mount(ctx: Context, name: string, slot: Slot): Promise<Database> 
   }
 }
 
-export async function mountDatabases(ctx: Context, bindings: Record<string, Slot>) {
+export type Bindings = Record<string, Slot>
+
+export async function mountDatabases(ctx: Context, { drivers, bindings }: { drivers: DatabaseRegistry; bindings: Bindings }) {
   const databases = new Map<string, Database>()
-  for (const [name, slot] of Object.entries(bindings)) databases.set(name, await mount(ctx, name, slot))
+  for (const [name, slot] of Object.entries(bindings)) databases.set(name, await mount(ctx, drivers, name, slot))
   new DatabaseService(ctx, databases)
 }
 
