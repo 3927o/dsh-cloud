@@ -7,5 +7,5 @@ export const name = 'local-databases'
 
 export async function apply(ctx: Context, bindings: Bindings) {
   const drivers = await registerDatabaseDrivers(ctx, builtInDrivers)
-  await mountDatabases(ctx, { drivers, bindings })
+  await mountDatabases(ctx, drivers, bindings)
 }

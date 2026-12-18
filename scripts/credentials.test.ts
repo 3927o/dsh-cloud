@@ -12,7 +12,7 @@ import { builtInDrivers } from '@dsh-cloud/database/drivers'
 import { databaseKey, databaseRecord, databaseSlot, SESSION_CREDENTIAL, SecretBox } from '@dsh-cloud/platform'
 import PlatformCredentials from '../apps/agent-worker/plugins/credentials.ts'
 import { registerDatabaseDrivers } from '../apps/agent-worker/plugins/database-drivers.ts'
-import Databases from '../apps/agent-worker/plugins/databases.ts'
+import { createDatabasesPlugin } from '../apps/agent-worker/plugins/databases.ts'
 import { createAgent } from '../apps/api/services/agents.ts'
 import { listCredentials, setCredential } from '../apps/api/services/credentials.ts'
 import { editDatabase, listDatabases, setDatabase } from '../apps/api/services/databases.ts'
@@ -123,9 +123,9 @@ test('one database plugin maps arbitrary names to credentials and enforces both 
   await ctx.credentials.modifyRecord(writer, async () => databaseRecord(file))
   await ctx.credentials.modifyRecord(reader, async () => databaseRecord(file, true))
   const drivers = await registerDatabaseDrivers(ctx, builtInDrivers)
-  await ctx.plugin(Databases, { drivers, bindings: {
+  await ctx.plugin(createDatabasesPlugin(drivers, {
     sessions: { credential: writer }, reports: { credential: writer, readonly: true }, orders: { credential: reader },
-  } })
+  }))
   const db = ctx.databases.get('sessions')
   try {
     assert.deepEqual(await db.query("SELECT name FROM sqlite_master WHERE type = 'table'"), [])

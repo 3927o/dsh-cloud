@@ -49,13 +49,16 @@ async function mount(ctx: Context, drivers: DatabaseRegistry, name: string, slot
 
 export type Bindings = Record<string, Slot>
 
-export async function mountDatabases(ctx: Context, { drivers, bindings }: { drivers: DatabaseRegistry; bindings: Bindings }) {
+export async function mountDatabases(ctx: Context, drivers: DatabaseRegistry, bindings: Bindings) {
   const databases = new Map<string, Database>()
   for (const [name, slot] of Object.entries(bindings)) databases.set(name, await mount(ctx, drivers, name, slot))
   new DatabaseService(ctx, databases)
 }
 
-export default {
-  inject: ['credentials'],
-  apply: mountDatabases,
+// Cordis exposes Fiber.config to other plugins. Keep host dependencies in the closure.
+export function createDatabasesPlugin(drivers: DatabaseRegistry, bindings: Bindings) {
+  return {
+    inject: ['credentials'],
+    apply: (ctx: Context) => mountDatabases(ctx, drivers, bindings),
+  }
 }
