@@ -85,6 +85,7 @@ function Workspace({ connection, reconnect }: { connection: Connection; reconnec
   const agent = agents.find(a => a.id === id) || agents[0]
   const active = agent?.activeVersionId
   const workspace = useRef<HTMLElement>(null)
+  const [playgroundKey, resetPlayground] = useState(0)
   useEffect(() => {
     workspace.current?.scrollTo(0, 0)
     document.title = [pages.find(p => p.id === page)?.title, page !== 'agents' && agent?.name, 'dsh-cloud'].filter(Boolean).join(' · ')
@@ -147,8 +148,8 @@ function Workspace({ connection, reconnect }: { connection: Connection; reconnec
       {error || isPending ? <Feedback error={error} /> : <>
         {page === 'agents' && <Agents agents={agents} selected={agent?.id} />}
         {page === 'versions' && <Versions agent={agent} system={system} />}
-        {page === 'config' && <Config agent={agent} />}
-        {agent && <Playground agent={agent} visible={page === 'playground'} />}
+        {page === 'config' && <Config agent={agent} onStorageChange={() => resetPlayground(n => n + 1)} />}
+        {agent && <Playground key={playgroundKey} agent={agent} visible={page === 'playground'} />}
       </>}
     </main>
   </div>

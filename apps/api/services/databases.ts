@@ -32,6 +32,10 @@ export function listDatabases(credentials: CredentialRepository, agentId: string
 
 export async function testDatabase(credentials: CredentialRepository, agentId: string, slot: string, input?: { config: DatabaseConfig; readonly?: boolean } | null) {
   const { config, readonly = false } = input ?? await binding(credentials, agentId, slot)
+  return probeDatabase(config, readonly)
+}
+
+export async function probeDatabase(config: DatabaseConfig, readonly = false) {
   const start = Date.now()
   try {
     const db = await platformDrivers.open(config, { readonly, probe: true })

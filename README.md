@@ -139,6 +139,8 @@ npm run smoke
 
 **默认会话库**　使用 PostgreSQL 时只需提供 `DATABASE_URL`。使用 MySQL 时另设 `DATABASE_TYPE=mysql`。无需单独配置会话库。创建 Agent 时，平台在同一事务中将平台库的连接配置加密写入该 Agent 的 `database/sessions`。每个 Agent 有独立的凭据，默认共用同一个物理数据库。平台通过 `agent_sessions` 判断会话归属。API 和持久化插件都只允许访问当前 Agent 的会话。
 
+**更换会话库**　在「运行配置 → 数据库 → 会话存储」中选择 PostgreSQL、MySQL 或恢复平台默认库。请先创建目标数据库，确保 API 和 Worker 均可访问。测试连接只执行 `SELECT 1`。确认切换时会初始化会话表并检查读写权限，失败时保留原配置。该 Agent 仍有任务排队或执行时返回 `409`。切换不需要重启 Worker 或重新上传 Profile。
+
 **会话库配置生效时机**　每次 API 查询历史，或 Worker 创建、打开、查询会话时，都会读取当前 Agent 的凭据。已打开的会话句柄在关闭前继续使用原库。换库不会迁移历史数据，重开会话也不会按会话 ID 回查旧库。API 和 Worker 各自复用连接池，空闲一分钟后回收。
 
 **凭据存储**　`credentials` 表以 `(owner_id, key)` 为主键。平台分类 `kind` 与 DSH 记录类型 `record_kind` 分开存储。数据库连接配置和只读标志都保存在加密的 `GrantRecord.payload` 中。
@@ -443,6 +445,9 @@ curl -X POST http://127.0.0.1:3000/admin/agents/<AGENT_ID>/api-keys \
 | `DELETE` | `/admin/agents/:id/models/providers/:provider` | 删除指定连接及所属模型。 |
 | `PUT` | `/admin/agents/:id/models/default` | 设置默认模型，传 `{"model":null}` 清空。 |
 | `GET` | `/admin/agents/:id/credentials` | 凭据名称、脱敏预览和更新时间。 |
+| `GET` | `/admin/agents/:id/session-database` | 会话库引擎、脱敏目标、是否使用默认库、连接池上限和更新时间。 |
+| `POST` | `/admin/agents/:id/session-database/test` | 空请求体测试当前会话库，传入与 PUT 相同的配置可测试目标库。 |
+| `PUT` | `/admin/agents/:id/session-database` | 传 `{"config":{"type":"postgres","url":"postgres://user:password@host/chat","poolSize":10}}` 切换会话库，也支持 `mysql`。传 `{"config":null}` 恢复平台默认库。成功返回 204。 |
 | `GET` | `/admin/agents/:id/databases` | 已绑定的数据库、脱敏目标、只读配置及占用版本。 |
 | `PATCH` | `/admin/agents/:id/databases/:slot` | 修改 `poolSize` 或 `readonly`，保留连接地址和密码。 |
 | `POST` | `/admin/agents/:id/databases/:slot/test` | 空请求体检查已保存连接，也可传与 PUT 相同的配置进行保存前检查。返回 `ok`、`latencyMs` 等。 |

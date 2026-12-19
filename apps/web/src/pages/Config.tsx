@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Database as DatabaseIcon, Eye, EyeOff, KeyRound, Pencil, Plus, ShieldCheck, Trash2 } from 'lucide-react'
 import { useAdmin, useApi, useKeys, type Agent, type ApiKey, type Credential, type Database } from '../api'
 import { CopyButton, Editor, Feedback, IconButton, PageHeader, date, field, short } from '../ui'
-import { DatabaseEditor, DatabaseRow } from './Databases'
+import { DatabaseEditor, DatabaseRow, SessionDatabasePanel } from './Databases'
 import { Models } from './Models'
 import './config.css'
 
@@ -14,7 +14,7 @@ type Modal =
   | { kind: 'key' }
   | { kind: 'remove'; title: string; path: string; keyId?: string }
 
-export function Config({ agent }: { agent: Agent }) {
+export function Config({ agent, onStorageChange }: { agent: Agent; onStorageChange: () => void }) {
   const [tab, setTab] = useState<string>('全部')
   const [modal, setModal] = useState<Modal>()
   const [newKey, setNewKey] = useState<string>()
@@ -25,7 +25,7 @@ export function Config({ agent }: { agent: Agent }) {
   const api = useApi()
   const cache = useQueryClient()
   const counts: Partial<Record<typeof tabs[number], number>> = {
-    数据库: databases.data?.length, 凭据: credentials.data?.length, 'API Keys': keys.data?.length,
+    数据库: databases.data && databases.data.length + 1, 凭据: credentials.data?.length, 'API Keys': keys.data?.length,
   }
   const close = () => setModal(undefined)
   const refresh = () => cache.invalidateQueries()
@@ -35,7 +35,7 @@ export function Config({ agent }: { agent: Agent }) {
     const Icon = { database: DatabaseIcon, credential: ShieldCheck, key: KeyRound }[open.kind]
     return <section className="panel">
       <div className="panel-header">
-        <h2 className="panel-title"><Icon size={17} />{name}
+          <h2 className="panel-title"><Icon size={17} />{name === '数据库' ? '业务数据库' : name}
           {name === '凭据' && <span className="muted">修改后立即生效</span>}
           {name === 'API Keys' && <span className="muted">用于 /v1 接口鉴权</span>}
         </h2>
@@ -58,6 +58,8 @@ export function Config({ agent }: { agent: Agent }) {
     </PageHeader>
     <div className="config-stack">
       {(tab === '全部' || tab === '模型') && <Models path={root + '/models'} />}
+      {(tab === '全部' || tab === '数据库') &&
+        <SessionDatabasePanel path={root + '/session-database'} onChange={onStorageChange} />}
       {panel('数据库', '绑定数据库', { kind: 'database' }, databases, databases.data?.length ? <>
         <div className="inline-note"><span className="dot dot-warning" />修改数据库绑定后，需要重启对应 Worker 才会生效。</div>
         {databases.data.map(db => <DatabaseRow key={db.slot + db.updatedAt} db={db} path={root + '/databases/' + db.slot}

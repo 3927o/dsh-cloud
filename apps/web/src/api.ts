@@ -65,6 +65,13 @@ export interface Database {
   updatedAt: number
   inUseByVersionIds: string[]
 }
+export interface SessionDatabase {
+  type: Database['type']
+  target: string
+  isDefault: boolean
+  poolSize: number
+  updatedAt: number
+}
 export interface Probe { ok: boolean; latencyMs: number; error?: string }
 
 export function createClient(base: string, adminKey: string) {

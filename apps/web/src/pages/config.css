@@ -45,3 +45,5 @@
   .config-page .segmented { width: 100%; justify-content: space-between; }
   .config-page .segmented-btn { padding-inline: 5px; gap: 4px; font-size: 12px; }
 }
+
+.session-warning { border-radius: var(--radius-sm); padding: 12px 14px; line-height: 1.7; }

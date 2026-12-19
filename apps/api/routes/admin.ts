@@ -5,6 +5,7 @@ import { BASE_VERSION, DSH_VERSION } from '@dsh-cloud/platform/profiles'
 import { listAgents, listVersions } from '../services/console.ts'
 import { createAgent, editAgent } from '../services/agents.ts'
 import { editDatabase, listDatabases, setDatabase, testDatabase } from '../services/databases.ts'
+import { getSessionDatabase, setSessionDatabase, testSessionDatabase, type SessionBinding } from '../services/session-database.ts'
 import { listCredentials, setCredential } from '../services/credentials.ts'
 import type { ServerOptions } from '../server.ts'
 import { modelRoutes } from './models.ts'
@@ -14,12 +15,15 @@ type AgentParams = { id: string }
 type SlotParams = AgentParams & { slot: string }
 type Binding = { config: DatabaseConfig; readonly?: boolean }
 const poolSize = { type: 'integer', minimum: 1 }
+const databaseConfig = { type: 'object', required: ['type', 'url'], additionalProperties: false, properties: {
+  type: { enum: ['postgres', 'mysql'] },
+  url: { type: 'string', format: 'uri', pattern: '^(postgres(ql)?|mysql)://' }, poolSize,
+} }
 const binding = { type: 'object', required: ['config'], additionalProperties: false, properties: {
-  readonly: { type: 'boolean' },
-  config: { type: 'object', required: ['type', 'url'], additionalProperties: false, properties: {
-    type: { enum: ['postgres', 'mysql'] },
-    url: { type: 'string', format: 'uri', pattern: '^(postgres(ql)?|mysql)://' }, poolSize,
-  } },
+  readonly: { type: 'boolean' }, config: databaseConfig,
+} }
+const sessionBinding = { type: 'object', required: ['config'], additionalProperties: false, properties: {
+  config: { anyOf: [{ const: null }, databaseConfig] },
 } }
 const agentBody = { type: 'object', minProperties: 1, additionalProperties: false, properties: {
   name: { type: 'string', minLength: 1 }, description: { type: 'string', nullable: true },
@@ -90,6 +94,17 @@ export async function adminRoutes(server: FastifyInstance, options: AdminOptions
   })
   server.delete<{ Params: { id: string; ref: string } }>('/agents/:id/credentials/:ref', async (request, reply) => {
     await setCredential(credentials, request.params.id, request.params.ref)
+    return reply.code(204).send()
+  })
+  server.get<{ Params: AgentParams }>('/agents/:id/session-database', request => getSessionDatabase(options, request.params.id))
+  server.post<{ Params: AgentParams; Body: SessionBinding | null }>('/agents/:id/session-database/test', {
+    preValidation: async request => { request.body ??= null },
+    schema: { body: { anyOf: [{ const: null }, sessionBinding] } },
+  }, request => testSessionDatabase(options, request.params.id, request.body))
+  server.put<{ Params: AgentParams; Body: SessionBinding }>('/agents/:id/session-database', {
+    schema: { body: sessionBinding },
+  }, async (request, reply) => {
+    await setSessionDatabase(options, request.params.id, request.body)
     return reply.code(204).send()
   })
   server.get<{ Params: AgentParams }>('/agents/:id/databases', request => listDatabases(credentials, request.params.id))
