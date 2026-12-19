@@ -13,8 +13,8 @@ import { credentialRef, credentialKey } from '@deepseek-ai/dsh-credentials'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { runtimeDriver } from '@dsh-cloud/runtime-driver'
 import { RuntimeCredentials } from '../apps/agent-worker/credentials.ts'
-import { setSessionDatabase } from '../apps/api/services/session-database.ts'
-import { openPlatformDatabase, outboxStore, RunRepository, VersionEntity } from '@dsh-cloud/platform-database'
+import { bindDatabase, createDatabase } from '../apps/api/services/workspace-databases.ts'
+import { openPlatformDatabase, outboxStore, RunRepository, VersionEntity, type PlatformDatabase } from '@dsh-cloud/platform-database'
 import { register } from '../apps/api/services/auth.ts'
 import { listWorkspaces } from '../apps/api/services/workspaces.ts'
 import type { DatabaseAccess, DatabaseConfig } from '@dsh-cloud/database-client'
@@ -60,6 +60,11 @@ export async function testWorkspace(db: DatabaseAccess) {
   return { workspaceId: workspace.id, token }
 }
 
+export async function bindTestSessions(platform: PlatformDatabase, workspaceId: string, agentId: string, config: DatabaseConfig) {
+  const { id } = await createDatabase(platform, workspaceId, { name: 'sessions', ...config })
+  await bindDatabase(platform, workspaceId, agentId, 'session', { databaseId: id })
+}
+
 if (import.meta.main) {
   const postgres = startTestPostgres()
   try { await smoke(postgres) } finally { postgres.close() }
@@ -76,7 +81,7 @@ async function smoke(postgres: ReturnType<typeof startTestPostgres>) {
   const { workspaceId, token } = await testWorkspace(db)
   const agent = await createAgent(db, workspaceId, 'echo')
   const sessionDatabase = postgres.database()
-  await setSessionDatabase(credentials, agent.id, { config: sessionDatabase })
+  await bindTestSessions(platform, workspaceId, agent.id, sessionDatabase)
   const echo = await startEchoServer()
   await setProvider(platform, workspaceId, 'echo', echo.provider)
   async function configureEcho(id: string) {
@@ -203,7 +208,7 @@ async function smoke(postgres: ReturnType<typeof startTestPostgres>) {
     check(stored?.eventCount === history.events.length, `API and Runtime see the same ${stored?.eventCount} events`)
 
     await configureEcho(other.id)
-    await setSessionDatabase(credentials, other.id, { config: postgres.database() })
+    await bindTestSessions(platform, workspaceId, other.id, postgres.database())
     const otherRuntime = new AgentRuntime({ profileDir, credentials: access.forAgent(other.id) })
     try {
       await otherRuntime.init()

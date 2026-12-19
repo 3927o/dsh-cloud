@@ -1,31 +1,16 @@
 import type { FastifyInstance } from 'fastify'
-import type { DatabaseConfig } from '@dsh-cloud/database-client'
 import { PlatformError } from '@dsh-cloud/platform'
 import { BASE_VERSION, DSH_VERSION } from '@dsh-cloud/platform/profiles'
 import { listAgents, listVersions } from '../services/console.ts'
 import { createAgent, editAgent } from '../services/agents.ts'
-import { editDatabase, listDatabases, setDatabase, testDatabase } from '../services/databases.ts'
-import { getSessionDatabase, setSessionDatabase, testSessionDatabase, type SessionBinding } from '../services/session-database.ts'
 import { listCredentials, setCredential } from '../services/credentials.ts'
 import type { ServerOptions } from '../server.ts'
 
 export const maxUploadBytes = 64 * 1024 * 1024
 type AgentParams = { agentId: string }
-type SlotParams = AgentParams & { slot: string }
-type Binding = { config: DatabaseConfig; readonly?: boolean }
-const poolSize = { type: 'integer', minimum: 1 }
-const databaseConfig = { type: 'object', required: ['type', 'url'], additionalProperties: false, properties: {
-  type: { enum: ['postgres', 'mysql'] },
-  url: { type: 'string', format: 'uri', pattern: '^(postgres(ql)?|mysql)://' }, poolSize,
-} }
-const binding = { type: 'object', required: ['config'], additionalProperties: false, properties: {
-  readonly: { type: 'boolean' }, config: databaseConfig,
-} }
-const sessionBinding = { type: 'object', required: ['config'], additionalProperties: false, properties: { config: databaseConfig } }
 const agentBody = { type: 'object', minProperties: 1, additionalProperties: false, properties: {
   name: { type: 'string', minLength: 1 }, description: { type: 'string', nullable: true },
 } }
-const slot = { type: 'object', properties: { slot: { type: 'string', pattern: '^[a-z][a-z0-9_-]{0,63}$' } } }
 
 export function agentRoutes(server: FastifyInstance, options: ServerOptions) {
   const { db, credentials, apiKeys, versions } = options
@@ -86,39 +71,6 @@ export function agentRoutes(server: FastifyInstance, options: ServerOptions) {
   })
   server.delete<{ Params: { agentId: string; ref: string } }>('/agents/:agentId/credentials/:ref', async (request, reply) => {
     await setCredential(credentials, request.params.agentId, request.params.ref)
-    return reply.code(204).send()
-  })
-  server.get<{ Params: AgentParams }>('/agents/:agentId/session-database', request => getSessionDatabase(credentials, request.params.agentId))
-  server.post<{ Params: AgentParams; Body: SessionBinding | null }>('/agents/:agentId/session-database/test', {
-    preValidation: async request => { request.body ??= null },
-    schema: { body: { anyOf: [{ const: null }, sessionBinding] } },
-  }, request => testSessionDatabase(credentials, request.params.agentId, request.body))
-  server.put<{ Params: AgentParams; Body: SessionBinding }>('/agents/:agentId/session-database', {
-    schema: { body: sessionBinding },
-  }, async (request, reply) => {
-    await setSessionDatabase(credentials, request.params.agentId, request.body)
-    return reply.code(204).send()
-  })
-  server.get<{ Params: AgentParams }>('/agents/:agentId/databases', request => listDatabases(credentials, request.params.agentId))
-  server.post<{ Params: SlotParams; Body: Binding | null }>('/agents/:agentId/databases/:slot/test', {
-    preValidation: async request => { request.body ??= null },
-    schema: { params: slot, body: { anyOf: [{ type: 'null' }, binding] } },
-  }, request => testDatabase(credentials, request.params.agentId, request.params.slot, request.body))
-  server.patch<{ Params: SlotParams; Body: { poolSize?: number; readonly?: boolean } }>('/agents/:agentId/databases/:slot', {
-    schema: { params: slot, body: { type: 'object', minProperties: 1, additionalProperties: false,
-      properties: { poolSize, readonly: { type: 'boolean' } } } },
-  }, async (request, reply) => {
-    await editDatabase(credentials, request.params.agentId, request.params.slot, request.body)
-    return reply.code(204).send()
-  })
-  server.put<{ Params: SlotParams; Body: Binding }>('/agents/:agentId/databases/:slot', {
-    schema: { params: slot, body: binding },
-  }, async (request, reply) => {
-    await setDatabase(credentials, request.params.agentId, request.params.slot, request.body.config, request.body.readonly)
-    return reply.code(204).send()
-  })
-  server.delete<{ Params: { agentId: string; slot: string } }>('/agents/:agentId/databases/:slot', async (request, reply) => {
-    await setDatabase(credentials, request.params.agentId, request.params.slot)
     return reply.code(204).send()
   })
   server.get<{ Params: AgentParams }>('/agents/:agentId/api-keys', { config: { role: 'member' } }, request => apiKeys.list(request.params.agentId))

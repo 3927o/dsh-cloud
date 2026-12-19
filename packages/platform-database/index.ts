@@ -8,7 +8,7 @@ import { CredentialRepository } from './credential-repository.ts'
 export type PlatformDatabase = Awaited<ReturnType<typeof openPlatformDatabase>>
 
 export async function openPlatformDatabase(config: DatabaseConfig, secrets: SecretBox) {
-  const models: DatabaseModels = { entities: platformEntities(config), initialize: runner => initializeSchema(runner, 'business', 10) }
+  const models: DatabaseModels = { entities: platformEntities(config), initialize: runner => initializeSchema(runner, 'business', 12) }
   const db = await platformDrivers.open(config, { models })
   return { config, db, secrets, credentials: new CredentialRepository(db, secrets) }
 }
@@ -23,3 +23,4 @@ export { RunEntity, RunEventEntity, OutboxEntity } from './entities.ts'
 export * from './workspace-entities.ts'
 export { duplicate } from './errors.ts'
 export * from './resource-entities.ts'
+export * from './database-repository.ts'

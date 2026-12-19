@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { HashRouter, Link, Navigate, Route, Routes, useNavigate, useParams } from 'react-router'
 import { QueryClient, QueryClientProvider, useIsFetching, useQueryClient } from '@tanstack/react-query'
 import * as Dropdown from '@radix-ui/react-dropdown-menu'
-import { Boxes, Check, ChevronDown, Layers, LayoutGrid, RefreshCw, Users, SlidersHorizontal, SquareTerminal } from 'lucide-react'
+import { Boxes, Check, ChevronDown, Database, Layers, LayoutGrid, RefreshCw, Users, SlidersHorizontal, SquareTerminal, type LucideIcon } from 'lucide-react'
 import type { User, Workspace } from '@dsh-cloud/contracts'
 import { WorkspaceContext, cache, usePlatform, useUser, useWorkspace, type Agent, type SystemInfo } from './api'
 import { AgentAvatar, Brand, Feedback, short } from './ui'
@@ -11,6 +11,7 @@ import '../tokens.css'
 import '../styles.css'
 import './console.css'
 import { Auth } from './pages/Auth'
+import { DatabasePool } from './pages/Databases'
 import { ModelLibrary } from './pages/Models'
 import { Members } from './pages/Members'
 import { Account, NoWorkspace, WorkspaceMenu } from './Account'
@@ -54,14 +55,20 @@ function Console({ user }: { user: User }) {
 const workspacePages = [
   { id: 'agents', title: 'Agents', Icon: LayoutGrid },
   { id: 'models', title: '模型库', Icon: Boxes },
+  { id: 'databases', title: '数据库', Icon: Database },
   { id: 'members', title: '成员', Icon: Users },
 ]
 const agentPages = [
-  { id: 'versions', title: '版本管理', Icon: Layers },
-  { id: 'config', title: '运行配置', Icon: SlidersHorizontal },
-  { id: 'playground', title: 'Playground', Icon: SquareTerminal },
+  { id: 'versions', title: '版本管理', compact: '版本', Icon: Layers },
+  { id: 'config', title: '运行配置', compact: '配置', Icon: SlidersHorizontal },
+  { id: 'playground', title: 'Playground', compact: '调试', Icon: SquareTerminal },
 ]
-const pages = [...workspacePages, ...agentPages]
+const pages: { id: string; title: string; compact?: string; Icon: LucideIcon }[] = [...workspacePages, ...agentPages]
+
+function NavLabel({ title, compact }: { title: string; compact?: string }) {
+  if (!compact) return title
+  return <><span className="nav-title">{title}</span><span className="nav-compact">{compact}</span></>
+}
 
 function Dashboard({ user, spaces, system }: { user: User; spaces: Workspace[]; system: SystemInfo }) {
   const space = useWorkspace()
@@ -73,7 +80,6 @@ function Dashboard({ user, spaces, system }: { user: User; spaces: Workspace[]; 
   const agent = agents.find(a => a.id === id) || agents[0]
   const active = agent?.activeVersionId
   const workspace = useRef<HTMLElement>(null)
-  const [playgroundKey, resetPlayground] = useState(0)
   useEffect(() => {
     workspace.current?.scrollTo(0, 0)
     document.title = [pages.find(p => p.id === page)?.title, agentPages.some(p => p.id === page) && agent?.name, 'dsh-cloud'].filter(Boolean).join(' · ')
@@ -113,11 +119,11 @@ function Dashboard({ user, spaces, system }: { user: User; spaces: Workspace[]; 
     </header>
     <aside className="sidebar" aria-label="主导航">
       <nav aria-label="工作区">
-        {pages.map(({ id, title, Icon }, index) => <div key={id}>
+        {pages.map(({ id, title, compact, Icon }, index) => <div key={id}>
           {(index === 0 || index === workspacePages.length) && <div className="nav-group-title">{index === 0 ? '工作空间' : '当前 Agent'}</div>}
-          {!agent && index >= workspacePages.length ? <span className="nav-item" aria-disabled="true"><Icon />{title}</span> :
-          <Link className={'nav-item' + (page === id ? ' is-active' : '')} to={link(id)} aria-current={page === id ? 'page' : undefined}>
-            <Icon />{title}{!index && <span className="nav-badge">{agents.length}</span>}
+          {!agent && index >= workspacePages.length ? <span className="nav-item" aria-disabled="true"><Icon /><NavLabel title={title} compact={compact} /></span> :
+          <Link className={'nav-item' + (page === id ? ' is-active' : '')} to={link(id)} aria-label={title} aria-current={page === id ? 'page' : undefined}>
+            <Icon /><NavLabel title={title} compact={compact} />{!index && <span className="nav-badge">{agents.length}</span>}
           </Link>}
         </div>)}
       </nav>
@@ -135,10 +141,11 @@ function Dashboard({ user, spaces, system }: { user: User; spaces: Workspace[]; 
       {error || isPending ? <Feedback error={error} /> : <>
         {page === 'agents' && <Agents agents={agents} selected={agent?.id} />}
         {page === 'models' && <ModelLibrary />}
+        {page === 'databases' && <DatabasePool />}
         {page === 'members' && <Members userId={user.id} />}
         {page === 'versions' && <Versions agent={agent} system={system} />}
-        {page === 'config' && <Config agent={agent} onStorageChange={() => resetPlayground(n => n + 1)} />}
-        {agent && <Playground key={playgroundKey} agent={agent} visible={page === 'playground'} />}
+        {page === 'config' && <Config agent={agent} />}
+        {agent && <Playground key={agent.sessionDatabaseVersion} agent={agent} visible={page === 'playground'} />}
       </>}
     </main>
   </div>

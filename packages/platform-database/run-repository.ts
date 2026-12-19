@@ -30,7 +30,7 @@ export class RunRepository {
       cancel_requested: false, started_at: null, finished_at: null, created_at: now, updated_at: now })
   }
   hasActive(sessionId: string) { return this.runs.existsBy({ active_session: sessionId }) }
-  hasActiveForAgent(agentId: string) { return this.runs.existsBy({ agent_id: agentId, status: In(['queued', 'running']) }) }
+  hasActiveForAgents(agentIds: string[]) { return this.runs.existsBy({ agent_id: In(agentIds), status: In(['queued', 'running']) }) }
   async observe(id: string, after: number) {
     const run = await this.find(id)
     if (!run) return undefined

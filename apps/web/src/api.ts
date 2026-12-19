@@ -21,6 +21,7 @@ export interface Agent {
   queuedRuns: number
   drainingVersionCount: number
   sessionDatabaseConfigured: boolean
+  sessionDatabaseVersion: string | null
 }
 export interface Version {
   id: string
@@ -51,21 +52,22 @@ export interface ApiKey {
   revokedAt: null
   createdAt: number
 }
-export interface Database {
-  slot: string
+interface DatabaseInfo {
+  name: string
   type: 'postgres' | 'mysql'
   target: string
+  poolSize: number
+}
+export interface WorkspaceDatabase extends DatabaseInfo { id: string; readonly: boolean }
+export interface Database extends DatabaseInfo {
+  slot: string
+  databaseId: string
   readonly: boolean
-  poolSize: number
+  readonlyOverride: boolean
+  poolSizeOverride: number | null
   updatedAt: number
 }
-export interface SessionDatabase {
-  type: Database['type']
-  target: string
-  configured: true
-  poolSize: number
-  updatedAt: number
-}
+export type SessionDatabase = (DatabaseInfo & { databaseId: string; configured: true }) | { configured: false }
 export interface Probe { ok: boolean; latencyMs: number; error?: string }
 
 export const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } })

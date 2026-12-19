@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, test, type TestContext } from 'node:test'
-import { startTestPostgres, testWorkspace } from './smoke.ts'
+import { bindTestSessions, startTestPostgres, testWorkspace } from './smoke.ts'
 import { Context } from '@deepseek-ai/cordis'
 import { credentialKey, credentialRef } from '@deepseek-ai/dsh-credentials'
 import { openPlatformDatabase, VersionEntity } from '@dsh-cloud/platform-database'
@@ -13,10 +13,9 @@ import { databaseKey, databaseSlot, SESSION_CREDENTIAL, SecretBox } from '@dsh-c
 import { RuntimeCredentials } from '../apps/agent-worker/credentials.ts'
 import { AgentRuntime } from '../apps/agent-runtime/runtime/index.ts'
 import PlatformCredentials from '../apps/agent-runtime/plugins/credentials.ts'
-import { setSessionDatabase } from '../apps/api/services/session-database.ts'
 import { createAgent } from '../apps/api/services/agents.ts'
 import { listCredentials, setCredential } from '../apps/api/services/credentials.ts'
-import { editDatabase, listDatabases, setDatabase } from '../apps/api/services/databases.ts'
+import { bindDatabase, createDatabase, listDatabases } from '../apps/api/services/workspace-databases.ts'
 import { VersionService } from '../apps/api/services/versions.ts'
 
 const postgres = startTestPostgres()
@@ -34,11 +33,13 @@ async function fixture(t: TestContext) {
 }
 
 test('one database plugin maps arbitrary names to Agent credentials and enforces readonly', async t => {
-  const { db, credentials, runtime, workspaceId } = await fixture(t)
+  const platform = await fixture(t)
+  const { db, runtime, workspaceId } = platform
   const { id } = await createAgent(db, workspaceId, 'orders')
   const orders = postgres.database()
-  await setDatabase(credentials, id, 'sessions', orders)
-  for (const name of ['orders', 'reports']) await setDatabase(credentials, id, name, orders, true)
+  const { id: databaseId } = await createDatabase(platform, workspaceId, { name: 'orders', ...orders })
+  await bindDatabase(platform, workspaceId, id, { slot: 'sessions' }, { databaseId })
+  for (const name of ['orders', 'reports']) await bindDatabase(platform, workspaceId, id, { slot: name }, { databaseId, readonly: true })
   const agent = new AgentRuntime({ profileDir: resolve('examples/echo-agent'), credentials: runtime.forAgent(id) })
   await agent.init()
   const ctx = agent.context
@@ -94,7 +95,8 @@ test('independent Agent keys and serialized plugin changes across clients', asyn
 })
 
 test('database keys round-trip, activation needs a session database and business settings are independent', async t => {
-  const { dir, db, credentials, workspaceId } = await fixture(t)
+  const platform = await fixture(t)
+  const { dir, db, credentials, workspaceId } = platform
   for (const slot of ['order_items', 'order-uitems', 'order-_--_u', 'a' + '_'.repeat(63)]) {
     assert.equal(databaseSlot(databaseKey(slot)), slot)
   }
@@ -104,16 +106,17 @@ test('database keys round-trip, activation needs a session database and business
   await db.transaction(m => m.getRepository(VersionEntity).insert({ id: 'v', agent_id: id, status: 'ready',
     base_version: 'test', artifact_path: '', created_at: 1 }))
   await assert.rejects(versions.activate(id, 'v'), /会话库/)
-  await setSessionDatabase(credentials, id, { config: postgres.database() })
+  await bindTestSessions(platform, workspaceId, id, postgres.database())
   await versions.activate(id, 'v')
-  await setDatabase(credentials, id, slot, business, true)
+  const { id: databaseId } = await createDatabase(platform, workspaceId, { name: 'business', ...business })
+  await bindDatabase(platform, workspaceId, id, { slot }, { databaseId, readonly: true })
   assert.equal((await listDatabases(credentials, id))[0].readonly, true)
-  await editDatabase(credentials, id, slot, { poolSize: 3, readonly: false })
+  await bindDatabase(platform, workspaceId, id, { slot }, { databaseId, poolSize: 3, readonly: false })
   const [binding] = await listDatabases(credentials, id)
   assert.equal(binding.slot, slot)
   assert.equal(binding.poolSize, 3)
   assert.equal(binding.readonly, false)
-  assert.equal(binding.target, 'user@localhost/business')
-  await setDatabase(credentials, id, slot)
+  assert.equal(binding.target, 'localhost/business')
+  await bindDatabase(platform, workspaceId, id, { slot })
   assert.deepEqual(await listDatabases(credentials, id), [])
 })

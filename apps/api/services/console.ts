@@ -1,5 +1,5 @@
 import { In, IsNull } from 'typeorm'
-import { sessionDatabaseOwners, requireAgent, workerVersions, AgentEntity, ApiKeyEntity, CredentialEntity, RunEntity, VersionEntity } from '@dsh-cloud/platform-database'
+import { sessionDatabaseOwners, sessionDatabaseVersions, requireAgent, workerVersions, AgentEntity, ApiKeyEntity, CredentialEntity, RunEntity, VersionEntity } from '@dsh-cloud/platform-database'
 import type { DatabaseAccess } from '@dsh-cloud/database-client'
 
 export function listAgents(db: DatabaseAccess, workspaceId: string, id?: string) {
@@ -12,6 +12,7 @@ export function listAgents(db: DatabaseAccess, workspaceId: string, id?: string)
     const filter = { agent_id: In(ids) }
     const versions = await workerVersions(m, ids)
     const configured = await sessionDatabaseOwners(m, ids)
+    const storageVersions = await sessionDatabaseVersions(m, [...configured])
     async function counts(entity: typeof VersionEntity | typeof ApiKeyEntity | typeof CredentialEntity) {
       const owner = entity === CredentialEntity ? 'owner_id' : 'agent_id'
       const query = m.createQueryBuilder(entity.options.name, 'r').select(`r.${owner}`, 'agent').addSelect('COUNT(*)', 'n')
@@ -37,7 +38,7 @@ export function listAgents(db: DatabaseAccess, workspaceId: string, id?: string)
         status: active ? 'active' : totals.has(id) ? 'inactive' : 'empty',
         runs24h: Number(stats?.recent ?? 0), queuedRuns: Number(stats?.queued ?? 0), runningRuns: Number(stats?.running ?? 0),
         drainingVersionCount: versions.filter(v => v.agent_id === id && v.id !== activeVersionId).length,
-        sessionDatabaseConfigured: configured.has(id),
+        sessionDatabaseConfigured: configured.has(id), sessionDatabaseVersion: storageVersions.get(id) ?? null,
         credentialCount: credentials.get(id) ?? 0, apiKeyCount: keys.get(id) ?? 0 }
     })
   })

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { after, test, type TestContext } from 'node:test'
-import { startTestPostgres, testWorkspace } from './smoke.ts'
+import { bindTestSessions, startTestPostgres, testWorkspace } from './smoke.ts'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { SessionAlreadyOwnedError, SessionPersistenceNotFoundError } from '@deepseek-ai/dsh-session-persistence'
 import { openPlatformDatabase } from '@dsh-cloud/platform-database'
@@ -12,7 +12,6 @@ import { setDefaultModel, setModelGrant, setProvider } from '../apps/api/service
 import { platformDrivers } from '@dsh-cloud/database/drivers'
 import { AgentRuntime } from '../apps/agent-runtime/runtime/index.ts'
 import { RuntimeCredentials } from '../apps/agent-worker/credentials.ts'
-import { setSessionDatabase } from '../apps/api/services/session-database.ts'
 import { createAgent, createSession } from '../apps/api/services/agents.ts'
 import { sessionHistory } from '../apps/api/services/sessions.ts'
 
@@ -37,7 +36,7 @@ async function fixture(t: TestContext) {
   async function worker(name: string) {
     const { id } = await createAgent(db, workspaceId, name)
     const config = postgres.database()
-    await setSessionDatabase(credentials, id, { config })
+    await bindTestSessions(platform, workspaceId, id, config)
     const sessions = await platformDrivers.open(config)
     t.after(() => sessions.close())
     await setModelGrant(platform, id, 'echo', ['echo-1'])
@@ -49,7 +48,7 @@ async function fixture(t: TestContext) {
     const run = () => runtime.execute({ id: randomUUID(), sessionId, input: name }, new AbortController().signal, () => {})
     return { id, runtime, sessions, sessionId: SessionId(sessionId), run, persistence: runtime.context.sessionPersistence }
   }
-  return { platform, worker, history }
+  return { platform, workspaceId, worker, history }
 }
 
 test('agents using independent databases can only list, inspect and open their own sessions', async t => {
@@ -69,7 +68,7 @@ test('agents using independent databases can only list, inspect and open their o
 })
 
 test('API and Runtime refresh a session credential together and keep open handles on their original connection', async t => {
-  const { worker, history, platform } = await fixture(t)
+  const { worker, history, platform, workspaceId } = await fixture(t)
   const a = await worker('switch')
   assert.equal(await a.run(), 'completed')
   const events = () => history.events(a.id, a.sessionId, -1)
@@ -78,7 +77,7 @@ test('API and Runtime refresh a session credential together and keep open handle
   const handle = await a.persistence.open(a.sessionId, 'read')
   try {
     const next = postgres.database()
-    await setSessionDatabase(platform.credentials, a.id, { config: next })
+    await bindTestSessions(platform, workspaceId, a.id, next)
     assert.equal((await events()).length, 0)
     assert.equal(await a.persistence.stat(a.sessionId), undefined)
     assert.equal((await handle.read()).events.length, before.length)
@@ -94,12 +93,12 @@ test('an unconfigured business database is rejected when accessed', async t => {
 })
 
 test('Runtime shutdown releases the writer before closing an old database target', async t => {
-  const { worker, platform } = await fixture(t)
+  const { worker, platform, workspaceId } = await fixture(t)
   const a = await worker('shutdown')
   assert.equal(await a.run(), 'completed')
   const writer = await a.persistence.open(a.sessionId, 'write')
   const next = postgres.database()
-  await setSessionDatabase(platform.credentials, a.id, { config: next })
+  await bindTestSessions(platform, workspaceId, a.id, next)
   assert.equal(await a.persistence.stat(a.sessionId), undefined)
   await writer.flush()
   assert.ok((await writer.read()).events.length)

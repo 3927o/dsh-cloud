@@ -2,12 +2,12 @@
 .config-stack { display: grid; gap: 20px; grid-template-columns: minmax(0,1fr); }
 .config-stack .panel-title .muted { font-weight: 400; }
 .config-stack .feedback { text-align: left; padding: 24px 20px; font-size: 13px; }
+.slot-row-head .icon-actions { flex-wrap: wrap; justify-content: flex-end; }
 .slot-row-head, .kv-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 16px 20px; }
-.kv-row + .kv-row, .slot-spec-grid + .slot-row-head { border-top: 1px solid var(--border-subtle); }
-.kv-main { min-width: 0; display: grid; grid-template-columns: minmax(0,1fr); gap: 5px; }
+.kv-row + .kv-row, .slot-row-head + .slot-row-head { border-top: 1px solid var(--border-subtle); }
+.kv-main { min-width: 0; overflow-wrap: anywhere; display: grid; grid-template-columns: minmax(0,1fr); gap: 5px; }
 .kv-main .row, .kv-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; }
 .kv-meta { font-size: 12.5px; color: var(--text-muted); }
-.slot-spec-grid { display: grid; grid-template-columns: 1fr 1fr 1.5fr 1.5fr; gap: 16px; padding: 0 20px 16px; }
 .probe-btn { color: var(--text-secondary); border-color: var(--border-default); background: var(--bg-surface); box-shadow: var(--shadow-xs); }
 .probe-btn[data-state=pending] { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); opacity: 1; cursor: progress; }
 .probe-btn[data-state=success], .probe-result[data-state=success] { color: var(--success); }
@@ -26,19 +26,15 @@
   .probe-btn:is([data-state=success], [data-state=error]) svg { animation: probe-result-in 200ms var(--ease-out); }
 }
 @keyframes probe-result-in { from { opacity: .25; transform: scale(.65); } }
-@media (max-width: 900px) {
-  .slot-spec-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
 @media (max-width: 760px) {
   .config-page .segmented { max-width: 100%; flex-wrap: wrap; }
   .config-page .page-header { flex-direction: column; align-items: flex-start; }
   .slot-row-head, .kv-row { flex-wrap: wrap; padding: 14px 16px; gap: 8px; }
   .slot-row-head .icon-actions, .kv-row .icon-actions { margin-left: auto; }
   .inline-note { padding: 10px 14px; }
-  .config-stack .panel-header { gap: 8px; flex-wrap: nowrap; }
+  .config-stack .panel-header { gap: 8px; flex-wrap: wrap; }
   .config-stack .panel-title { gap: 6px; }
   .config-stack .panel-title .muted { width: 100%; font-size: 12px; }
-  .slot-spec-grid { padding: 0 16px 16px; }
   .probe-error { margin: 0 16px 14px; }
 }
 @media (max-width: 420px) {

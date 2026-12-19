@@ -29,6 +29,8 @@ function Conversation({ agent, visible, reset }: { agent: Agent; visible: boolea
     </PageHeader>
     {!agent.activeVersionId ? <EmptyState icon={Layers} title="还没有激活的版本" hint="上传 Profile、配置会话库并激活预检通过的版本后，即可开始调试。">
       <Link className="btn btn-primary" to={'/' + workspace.id + '/versions/' + agent.id}>前往版本管理</Link></EmptyState>
+      : !agent.sessionDatabaseConfigured ? <EmptyState icon={Layers} title="尚未绑定会话库" hint="请在运行配置中为此 Agent 选择一个可写的会话库。">
+        <Link className="btn btn-secondary" to={'/' + workspace.id + '/config/' + agent.id}>查看运行配置</Link></EmptyState>
       : <Session agent={agent} chat={chat} />}
   </div>
 }

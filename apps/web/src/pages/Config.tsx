@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Database as DatabaseIcon, Eye, EyeOff, KeyRound, Pencil, Plus, ShieldCheck, Trash2 } from 'lucide-react'
 import { usePlatform, platform, useWorkspace, useKeys, type Agent, type ApiKey, type Credential, type Database } from '../api'
 import { CopyButton, Editor, Feedback, IconButton, PageHeader, date, field, short } from '../ui'
-import { DatabaseEditor, DatabaseRow, SessionDatabasePanel } from './Databases'
+import { BindingEditor, DatabaseRow, SessionDatabasePanel } from './Databases'
 import { Models } from './Models'
 import './config.css'
 
@@ -14,7 +14,7 @@ type Modal =
   | { kind: 'key' }
   | { kind: 'remove'; title: string; path: string; keyId?: string }
 
-export function Config({ agent, onStorageChange }: { agent: Agent; onStorageChange: () => void }) {
+export function Config({ agent }: { agent: Agent }) {
   const { canEdit } = useWorkspace()
   const [tab, setTab] = useState<string>('全部')
   const [modal, setModal] = useState<Modal>()
@@ -35,11 +35,12 @@ export function Config({ agent, onStorageChange }: { agent: Agent; onStorageChan
     const Icon = { database: DatabaseIcon, credential: ShieldCheck, key: KeyRound }[open.kind]
     return <section className="panel">
       <div className="panel-header">
-          <h2 className="panel-title"><Icon size={17} />{name === '数据库' ? '业务数据库' : name}
+        <h2 className="panel-title"><Icon size={17} />{name === '数据库' ? '业务数据库' : name}
           {name === '凭据' && <span className="muted">修改后立即生效</span>}
           {name === 'API Keys' && <span className="muted">用于 /v1 接口鉴权</span>}
         </h2>
-        {canEdit && <button className={'btn btn-sm ' + (open.kind === 'key' ? 'btn-primary' : 'btn-secondary')} onClick={() => setModal(open)}>
+        {canEdit && <button className={'btn btn-sm ' + (open.kind === 'key' ? 'btn-primary' : 'btn-secondary')}
+          disabled={open.kind === 'database' && !databases.data} onClick={() => setModal(open)}>
           <Plus />{action}
         </button>}
       </div>
@@ -48,7 +49,7 @@ export function Config({ agent, onStorageChange }: { agent: Agent; onStorageChan
   }
 
   return <div className="page-container config-page">
-    <PageHeader title="运行配置" subtitle={agent.name + ' 的模型、数据库、凭据与调用密钥'}>
+    <PageHeader title="运行配置" subtitle={agent.name + (canEdit ? ' 的模型、数据库、凭据与调用密钥' : ' 的模型、数据库与凭据概览')}>
       <div className="segmented" role="group" aria-label="配置类别">
         {tabs.filter(name => canEdit || name !== 'API Keys').map(name => <button key={name} aria-pressed={tab === name} onClick={() => setTab(name)}
           className={'segmented-btn' + (tab === name ? ' is-active' : '')}>
@@ -59,12 +60,12 @@ export function Config({ agent, onStorageChange }: { agent: Agent; onStorageChan
     <div className="config-stack">
       {(tab === '全部' || tab === '模型') && <Models path={root + '/models'} />}
       {(tab === '全部' || tab === '数据库') &&
-        <SessionDatabasePanel path={root + '/session-database'} onChange={onStorageChange} />}
-      {panel('数据库', '添加数据库', { kind: 'database' }, databases, databases.data?.length ? <>
-        {databases.data.map(db => <DatabaseRow key={db.slot + db.updatedAt} db={db} path={root + '/databases/' + db.slot}
+        <SessionDatabasePanel path={root + '/session-database'} />}
+      {panel('数据库', '绑定业务库', { kind: 'database' }, databases, databases.data?.length ? <>
+        {databases.data.map(db => <DatabaseRow key={db.slot + db.updatedAt} db={db}
           edit={() => setModal({ kind: 'database', item: db })}
-          remove={() => setModal({ kind: 'remove', title: '删除业务库 ' + db.slot, path: '/databases/' + db.slot })} />)}
-      </> : <Feedback>按需添加 PostgreSQL 或 MySQL，插件通过 ctx.databases.get(名称) 使用。</Feedback>)}
+          remove={() => setModal({ kind: 'remove', title: '解绑业务库 ' + db.slot, path: '/databases/' + db.slot })} />)}
+      </> : <Feedback>从工作空间绑定业务库，插件通过 ctx.databases.get(名称) 使用。</Feedback>)}
       {panel('凭据', '新增凭据', { kind: 'credential' }, credentials, credentials.data?.length ? credentials.data.map(c =>
         <div className="kv-row" key={c.ref}>
           <div className="kv-main"><strong className="mono">{c.ref}</strong>
@@ -80,7 +81,7 @@ export function Config({ agent, onStorageChange }: { agent: Agent; onStorageChan
           revoke={() => setModal({ kind: 'remove', title: '吊销密钥 ' + (k.name || short(k.id)), path: '/api-keys', keyId: k.id })} />
       ) : <Feedback>暂无可用密钥。业务系统调用 /v1 时需要密钥，Playground 可直接调试。</Feedback>)}
     </div>
-    {modal?.kind === 'database' && <DatabaseEditor root={root} current={modal.item} close={close} />}
+    {modal?.kind === 'database' && databases.data && <BindingEditor usage="business" path={root + '/databases'} current={modal.item} slots={databases.data} close={close} />}
     {modal?.kind === 'credential' && <Editor title={modal.ref ? '更新凭据' : '新增凭据'} onClose={close} save={async form => {
       const ref = field(form, 'ref')
       if (!modal.ref && credentials.data?.some(c => c.ref === ref)) throw new Error('凭据已存在，请使用更新按钮。')
@@ -99,11 +100,11 @@ export function Config({ agent, onStorageChange }: { agent: Agent; onStorageChan
       <label className="field">密钥名称（可选）<input className="input" name="name" maxLength={128} /></label>
       <span className="field-hint">生成后可以在列表中反复查看和复制。</span>
     </Editor>}
-    {modal?.kind === 'remove' && <Editor destructive title={modal.title} submit={modal.keyId ? '吊销' : '删除'} onClose={close} save={async () => {
+    {modal?.kind === 'remove' && <Editor destructive title={modal.title} submit={modal.keyId ? '吊销' : modal.path.startsWith('/databases/') ? '解绑' : '删除'} onClose={close} save={async () => {
       await platform(root + modal.path, 'DELETE', modal.keyId ? { keyId: modal.keyId } : undefined)
       await refresh()
     }}>
-      {modal.keyId ? '吊销后，使用该密钥的新请求会被拒绝。确认吊销？' : '此操作无法撤销，确认删除？'}
+      {modal.keyId ? '吊销后，使用该密钥的新请求会被拒绝。确认吊销？' : modal.path.startsWith('/databases/') ? '仅解除当前槽位的绑定，空间数据库及其他槽位不受影响。' : '此操作无法撤销，确认删除？'}
     </Editor>}
   </div>
 }

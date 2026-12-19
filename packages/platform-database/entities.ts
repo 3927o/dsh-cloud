@@ -41,7 +41,7 @@ export const RunEntity = new EntitySchema<RunRow>({ name: 'Run', tableName: 'run
   status: { type: 'varchar', length: 16 }, error: { type: 'text', nullable: true }, event_sequence: integer,
   owner_token: { type: 'varchar', length: 64, nullable: true }, active_session: { ...ref, nullable: true, unique: true },
   created_at: time, updated_at: time,
-}, uniques: [{ columns: ['session_id', 'request_id'] }], indices: [{ columns: ['session_id', 'status'] }] })
+}, uniques: [{ columns: ['session_id', 'request_id'] }], indices: [{ columns: ['session_id', 'status'] }, { columns: ['agent_id', 'status'] }] })
 
 export const RunEventEntity = new EntitySchema<RunEventRow>({ name: 'RunEvent', tableName: 'run_events', columns: {
   run_id: id, sequence: { ...integer, primary: true }, type: { type: 'varchar', length: 32 }, data: { type: 'text' }, time,

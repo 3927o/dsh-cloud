@@ -17,4 +17,17 @@ export const GrantEntity = new EntitySchema<GrantRow>({ name: 'AgentModelGrant',
   indices: [{ columns: ['workspace_id', 'provider_id'] }],
 })
 
-export const resourceEntities = [ProviderEntity, GrantEntity]
+export interface WorkspaceDatabaseRow { id: string; workspace_id: string; name: string; target_version: string; ciphertext: string }
+export interface BindingRow { agent_id: string; key: string; database_id: string; readonly: boolean; pool_size: number | null }
+
+export const WorkspaceDatabaseEntity = new EntitySchema<WorkspaceDatabaseRow>({ name: 'WorkspaceDatabase', tableName: 'workspace_databases',
+  columns: { id, workspace_id: ref, name: ref, target_version: ref, ciphertext: { type: 'text' } },
+  foreignKeys: [workspaceKey], indices: [{ columns: ['workspace_id'] }],
+})
+export const BindingEntity = new EntitySchema<BindingRow>({ name: 'AgentDatabaseBinding', tableName: 'agent_database_bindings',
+  columns: { agent_id: id, key: { ...id, length: 160 }, database_id: ref, readonly: { type: 'boolean' }, pool_size: { type: 'integer', nullable: true } },
+  foreignKeys: [agentKey, { target: 'WorkspaceDatabase', columnNames: ['database_id'], referencedColumnNames: ['id'] }],
+  indices: [{ columns: ['database_id'] }],
+})
+
+export const resourceEntities = [ProviderEntity, GrantEntity, WorkspaceDatabaseEntity, BindingEntity]

@@ -9,6 +9,6 @@ node examples/echo-server.ts
 ```
 
 1. 在控制台新建 Agent，上传 `echo-agent.tgz`。预检无需数据库和模型凭据。
-2. 在「运行配置 → 数据库」配置独立的 PostgreSQL 或 MySQL 会话库，账号需要建表和读写权限。此示例无需业务库。
+2. 由所有者在工作空间「数据库」中添加独立的 PostgreSQL 或 MySQL 连接，再在 Agent「运行配置 → 数据库」绑定为会话库，账号需要建表和读写权限。此示例无需业务库。
 3. 由所有者在「模型库」添加 `echo` 连接，使用 OpenAI Chat Completions 和地址 `http://127.0.0.1:8099/v1`。本地服务不校验密钥，填写临时非空值即可。添加 `echo-1`，在 Agent「运行配置 → 模型」授权并设为默认模型。
 4. 激活版本，在 Playground 发送 `hello`，应收到 `echo: hello`。模型和数据库连接都由平台维护，打包时无需写入 Profile。

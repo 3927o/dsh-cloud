@@ -30,7 +30,7 @@ export function Members({ userId }: { userId: string }) {
     await platform(path + route, method, body)
     await cache.invalidateQueries()
   }
-  return <div className="page-container">
+  return <div className="page-container config-page">
     <PageHeader title="成员" subtitle={name + ' 的成员和角色'}>
       <div className="row">
         <button className="btn btn-secondary" onClick={() => setAction({ type: 'leave' })}><LogOut />退出空间</button>

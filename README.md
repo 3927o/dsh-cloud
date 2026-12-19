@@ -46,7 +46,7 @@ flowchart LR
     Redis -->|按版本消费、订阅取消| Worker["可信 Worker"]
     Worker <-->|版本、加密凭据、Run 和执行事件| Meta
     Worker <-->|WebSocket| Runtime["各版本的 AgentRuntime"]
-    Runtime -->|原生会话和写租约| Sessions[("Agent 自备会话库")]
+    Runtime -->|原生会话和写租约| Sessions[("Agent 绑定的会话库")]
     API -->|配置、初始化、查询历史| Sessions
     Runtime --> Resources["本 Agent 的模型、业务库和外部服务"]
 ```
@@ -70,7 +70,7 @@ flowchart LR
 | **Session** | 归属于某个 Agent 的会话上下文；DSH 原生会话事件保存在会话库中，支持跨版本延续和中断恢复。 |
 | **Run** | 会话内的一次单轮执行请求，状态机为 `queued` → `running` → `completed` / `failed` / `cancelled`。 |
 | **Credential** | 按 Agent 隔离并加密存储的密钥（如 `ORDER_API_KEY`），每次解析实时读库，轮换即时生效。 |
-| **数据库** | 每个 Agent 配置一个必需的会话库和任意个按名称使用的业务库，所有版本共用。 |
+| **数据库** | 由工作空间统一维护。每个 Agent 绑定一个必需的会话库和任意个按名称使用的业务库，所有版本共用。 |
 
 ### 仓库结构
 
@@ -102,7 +102,7 @@ flowchart LR
 - **Node.js 24+**
 - **pnpm**（本次验证使用 `10.13.1`，用于安装上传的 Profile）
 - **Redis**（BullMQ 任务队列与取消通知频道）
-- **关系型数据库** 平台库、会话库和 Agent 业务库只支持 PostgreSQL 和 MySQL。部署时请使用空平台库，首次启动自动建表。每个 Agent 在激活前另行配置会话库。
+- **关系型数据库** 平台库、会话库和 Agent 业务库只支持 PostgreSQL 和 MySQL。部署时请使用空平台库，首次启动自动建表。每个 Agent 在激活前需绑定可写的会话库。
 
 #### 2. 安装、构建与自检
 
@@ -141,7 +141,7 @@ npm run smoke
 | `CORS_ORIGINS` | 否 | 空 | 允许跨域的 Origin，逗号分隔。 |
 | `DSH_CLOUD_ENV_FILE` | 否 | 项目根目录 `.env` | 可选，指定自定义环境变量文件路径。 |
 
-**配置会话库**　在「运行配置 → 数据库 → 会话存储」添加可读写的 PostgreSQL 或 MySQL 数据库。请提前建库，确保 API 和 Runtime 可访问，并授予建表和读写权限。测试连接只执行 `SELECT 1`。保存时检查会话表字段和读写权限，失败保留原配置。该 Agent 仍有任务排队或执行时，切换返回 `409`。
+**配置会话库**　由所有者在工作空间「数据库」添加可读写的 PostgreSQL 或 MySQL 连接，再在 Agent「运行配置 → 数据库 → 会话存储」绑定。请提前建库，确保 API 和 Runtime 可访问，并授予建表和读写权限。测试连接只执行 `SELECT 1`。保存时检查会话表字段和读写权限，失败保留原配置。该 Agent 仍有任务排队或执行时，切换返回 `409`。
 
 首次初始化会创建 `sessions`、`session_events` 和 `session_writers`。目标库没有会话库初始化标记却已存在任一同名表时，保存返回 `400` 并提示冲突表名，平台不会改动目标库。已由平台初始化的会话库可直接复用。
 
@@ -149,7 +149,7 @@ npm run smoke
 
 **切换生效时机**　API 查询历史、Runtime 创建或打开会话时都会读取最新凭据。已打开的句柄使用原库直至关闭。历史消息留在原库，不自动迁移，也不按会话 ID 回查，切回原库可以查看原会话。API 和 Runtime 各自复用连接池，空闲一分钟后回收。
 
-**凭据存储**　`credentials` 表以 `(owner_id, key)` 为主键。平台分类 `kind` 与 DSH 记录类型 `record_kind` 分开存储。数据库连接配置和只读标志都保存在加密的 `GrantRecord.payload` 中。
+**凭据存储**　模型连接和数据库连接在空间内各自加密保存。Agent 绑定资源时，平台在同一事务内生成该 Agent 的凭据。资源变更时，同一事务内更新所有关联副本，任意一条失败均回滚。`credentials` 表以 `(owner_id, key)` 为主键。平台分类 `kind` 与 DSH 记录类型 `record_kind` 分开存储。数据库连接配置和只读标志都保存在加密的 `GrantRecord.payload` 中。
 
 | 归属 | 键示例 | kind | record_kind |
 |---|---|---|---|
@@ -305,7 +305,7 @@ export function apply(ctx: Context): void {
 
 - **按名称使用业务库**　在 Agent 上配置 `kb` 后，插件直接调用 `ctx.databases.get('kb')`。无需在 Profile 中声明，激活时不检查业务库。名称以小写字母开头，可含小写字母、数字、下划线和连字符，最多 64 个字符。
 - **延迟连接**　初始化和预检时可以获取句柄。预检期间 `query()`、`read()`、`transaction()` 和 `acquire()` 都会报错。运行时首次实际访问缺失的库会指出名称，配置后下次访问生效。
-- **引擎与只读**　普通句柄不固定引擎和权限。在 `read` 或 `transaction` 回调中通过 `tx.type` 选取占位符。需要跨操作固定目标时，用 `const db = await kb.acquire()` 获取带 `type` 和 `readonly` 的连接，最后在 `finally` 里调用 `db.release()`。只读设置来自 Agent，只读连接禁止写事务。插件可以读取数据库凭据，需要强制只读时请同时给数据库账号限制权限。
+- **引擎与只读**　普通句柄不固定引擎和权限。在 `read` 或 `transaction` 回调中通过 `tx.type` 选取占位符。需要跨操作固定目标时，用 `const db = await kb.acquire()` 获取带 `type` 和 `readonly` 的连接，最后在 `finally` 里调用 `db.release()`。空间数据库或 Agent 槽位任一要求只读时，连接禁止写事务。插件可以读取数据库凭据，需要强制只读时请同时给数据库账号限制权限。
 - **Run Context 隔离**：`context` 仅通过进程内 `WeakMap` 绑定在当前 Agent 对象内存中，下一轮不继承，也不进入模型消息或 SSE 事件流（平台 `runs.context` 仅用于在队列调度时经 Worker 传给 Runtime）。
 
 #### 5. 上传校验红线（静态检查 + 预检审计）
@@ -358,13 +358,13 @@ tar -czf ../my-agent.tgz package.json pnpm-lock.yaml pnpm-workspace.yaml vendor 
 
 ### C. 平台管理手册（Platform API）
 
-打开[控制台](http://127.0.0.1:3000/console/)注册或登录。控制台与 `/platform/*` 同源部署，开发时由 Vite 代理，详见[控制台说明](apps/web/README.md)。使用空的 PostgreSQL 或 MySQL 平台库，当前结构版本为 10。账号开放注册，注册者即可上传 Profile，请将**整个站点和 API** 限制在可信网络内。
+打开[控制台](http://127.0.0.1:3000/console/)注册或登录。控制台与 `/platform/*` 同源部署，开发时由 Vite 代理，详见[控制台说明](apps/web/README.md)。使用空的 PostgreSQL 或 MySQL 平台库，当前结构版本为 12。账号开放注册，注册者即可上传 Profile，请将**整个站点和 API** 限制在可信网络内。
 
 #### 登录和权限
 
 用户名为 3～32 位英文字母、数字、下划线或连字符，统一转小写。密码为 8～128 位，服务端使用随机盐和 scrypt 保存哈希。注册和登录成功返回 `{id,username,displayName}`，并设置为期 7 天的 `dsh_session`（HttpOnly、SameSite=Lax、Path=/platform）。所有写请求都必须携带与站点一致的 `Origin`，包括注册和登录。未登录返回 `401`，来源不符或角色不足返回 `403`，非成员访问空间或 Agent 返回 `404`。
 
-注册时自动创建工作空间，创建者为所有者。所有者（`owner`）管理空间、成员和模型库。成员（`member`）和所有者都能管理 Agent、版本、模型授权、凭据和 API Key。访客（`viewer`）可以查看成员、Agent 与配置概览，也可以在 Playground 对话。访客不能修改配置或查看 API Key。退出或调整角色后，权限从下一次请求起生效。退出空间不会吊销已经签发的业务 Key。
+注册时自动创建工作空间，创建者为所有者。所有者（`owner`）管理空间、成员、模型库和数据库池。成员（`member`）和所有者都能管理 Agent、版本、模型授权、数据库绑定、凭据和 API Key。访客（`viewer`）可以查看成员、Agent 与配置概览，也可以在 Playground 对话。访客不能修改配置或查看 API Key。退出或调整角色后，权限从下一次请求起生效。退出空间不会吊销已经签发的业务 Key。
 
 下表均相对 `/platform`。请求体默认使用 JSON，成功默认返回 `200`，无正文的写操作返回 `204`。失败信息见 `message`。
 
@@ -407,12 +407,22 @@ tar -czf ../my-agent.tgz package.json pnpm-lock.yaml pnpm-workspace.yaml vendor 
 
 模型配置写入成功返回 `204`，参数无效或默认模型不在当前目录返回 `400`，Agent 不存在返回 `404`。移除默认模型会在同一事务中清空默认值。自定义凭据的 `ref` 匹配 `^[A-Za-z_][A-Za-z0-9_]*$`，模型专用前缀 `DSH_CLOUD_MODEL_` 不可用。
 
+#### 数据库池与绑定
+
+所有者创建数据库连接，填写 `name`、`type`（`postgres` 或 `mysql`）和包含数据库名的 `url`。默认 `poolSize` 为 10，`readonly` 为 `false`。列表和创建结果包含 `id,name,type,target,poolSize,readonly`，其中 `target` 仅展示主机、端口和库名。绑定使用稳定的 `id`。其他空间的数据库与不存在的数据库均返回 `404`。
+
+会话库必须可写。绑定或更换前先确认该 Agent 空闲，再初始化目标库，落库前再次检查。修改用作会话库的连接引擎或 URL（含密码）时，对所有关联的会话库使用者执行同样的空闲检查。初始化失败返回 `400`，有排队或运行中任务、校验期间目标发生变化、将会话库设成只读均返回 `409`。解除会话库绑定同样要求空闲，重新绑定前无法激活、提交新 Run 或读取历史。删除任何正在使用的空间数据库返回 `409` 并列出相关 Agent。
+
+Agent 的 `sessionDatabaseVersion` 是会话库目标的不透明标识，未绑定时为 `null`。更换绑定资源、引擎或完整 URL（含查询参数和密码）时标识改变，改名或调整连接池大小时保持不变。Playground 根据该标识决定是否开启新会话。
+
+业务库的槽位名匹配 `^[a-z][a-z0-9_-]{0,63}$`，对应 Profile 的 `ctx.databases.get(名称)`。绑定可限制只读、覆盖连接池大小。每次 PUT 完整替换该槽位设置，省略覆盖值即继承空间配置。资源级只读无法被槽位解除。解除绑定只影响指定槽位。
+
 #### 管理接口一览
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | `GET` | `/platform/system` | Node、DSH、profile-base 版本、平台数据库类型和上传大小上限。 |
-| `GET` | `/platform/workspaces/:wid/agents`、`/platform/agents/:id` | 当前工作空间的 Agent 列表或单个详情，包含会话库配置状态 `sessionDatabaseConfigured`、激活和排空状态、24 小时调用量及任务统计。 |
+| `GET` | `/platform/workspaces/:wid/agents`、`/platform/agents/:id` | 当前工作空间的 Agent 列表或单个详情，包含会话库配置状态 `sessionDatabaseConfigured` 和目标标识 `sessionDatabaseVersion`、激活和排空状态、24 小时调用量及任务统计。 |
 | `POST` | `/platform/workspaces/:wid/agents` | 创建 Agent，正文 `{"name":"...","description":"..."}`，说明可选。 |
 | `PATCH` | `/platform/agents/:id` | 修改名称或说明，成功返回 204。 |
 | `GET` | `/platform/agents/:id/versions` | 按上传时间倒序返回版本摘要、激活和排空状态。`canActivate` 表示版本已就绪、尚未激活且 Agent 已配置会话库。 |
@@ -427,17 +437,16 @@ tar -czf ../my-agent.tgz package.json pnpm-lock.yaml pnpm-workspace.yaml vendor 
 | `PUT` | `/platform/agents/:id/models/grants/:provider` | 用 `{"modelIds":["echo-1"]}` 替换该连接下的授权。空数组移除整条连接凭据。按 Agent 所在空间查找连接，缺失返回 `404`，模型未启用返回 `400`。 |
 | `PUT` | `/platform/agents/:id/models/default` | 设置默认模型，传 `{"model":null}` 清空。 |
 | `GET` | `/platform/agents/:id/credentials` | 凭据名称、脱敏预览和更新时间。 |
-| `GET` | `/platform/agents/:id/session-database` | 未配置返回 `{"configured":false}`。已配置返回 `configured: true` 和 `type`、脱敏的 `target`、`poolSize`、`updatedAt`。 |
-| `POST` | `/platform/agents/:id/session-database/test` | 空请求体测试已保存的会话库，未配置时返回 `409`。传与 PUT 相同的配置可在首次保存前测试。 |
-| `PUT` | `/platform/agents/:id/session-database` | 传 `{"config":{"type":"postgres","url":"<SESSION_DB_URL>","poolSize":10}}` 设置会话库，也支持 `mysql`。成功返回 `204`，配置为空或初始化失败返回 `400`，存在排队或运行中任务返回 `409`。 |
-| `GET` | `/platform/agents/:id/databases` | 每个业务库返回名称 `slot`、`type`、脱敏的 `target`、`readonly`、`poolSize`、`updatedAt`。 |
-| `PATCH` | `/platform/agents/:id/databases/:slot` | 修改 `poolSize` 或 `readonly`，保留连接地址和密码。 |
-| `POST` | `/platform/agents/:id/databases/:slot/test` | 空请求体检查已保存连接，也可传与 PUT 相同的配置进行保存前检查。返回 `ok`、`latencyMs` 等。 |
+| `GET`、`POST` | `/platform/workspaces/:wid/databases` | 查询列表或创建数据库连接，字段见上文。 |
+| `PATCH`、`DELETE` | `/platform/workspaces/:wid/databases/:databaseId` | 按需修改连接字段，未提交的字段保持原值。DELETE 仅移除连接。成功返回 `204`。 |
+| `POST` | `/platform/workspaces/:wid/databases/test`、`/platform/workspaces/:wid/databases/:databaseId/test` | 仅所有者。前者需传 `type,url`，可传 `poolSize,readonly`。后者可空请求体测试当前连接，也可按 PATCH 字段试用新设置。返回 `ok,latencyMs,type,readonly`，连接失败时另带 `error`。 |
+| `GET` | `/platform/agents/:id/session-database` | 未绑定返回 `{"configured":false}`，已绑定返回 `configured: true` 和 `databaseId,name,type,target,poolSize`。 |
+| `PUT`、`DELETE` | `/platform/agents/:id/session-database` | PUT 传 `{"databaseId":"<ID>"}` 绑定或更换，选择只读资源返回 `400`。DELETE 解绑。成功返回 `204`。 |
+| `GET` | `/platform/agents/:id/databases` | 业务库列表含 `slot,databaseId,name,type,target,updatedAt`，生效值 `readonly,poolSize` 和槽位设置 `readonlyOverride,poolSizeOverride`。 |
+| `PUT`、`DELETE` | `/platform/agents/:id/databases/:slot` | PUT 传 `{"databaseId":"<ID>","readonly":true,"poolSize":3}`，后两项可省略。DELETE 解绑。成功返回 `204`。 |
 | `GET` | `/platform/agents/:id/api-keys` | 按签发时间倒序返回密钥。已吊销密钥的 `key` 为 `null`。 |
 | `PUT` | `/platform/agents/:id/credentials/:ref` | 新增/更新加密凭据，正文 `{"value":"..."}`，立即生效。 |
 | `DELETE` | `/platform/agents/:id/credentials/:ref` | 删除凭据。 |
-| `PUT` | `/platform/agents/:id/databases/:slot` | 按名称配置业务库，可指定 `readonly`（默认 `false`）。`config` 包括 `type`（`postgres` 或 `mysql`）、`url` 和可选的 `poolSize`（默认 10）。 |
-| `DELETE` | `/platform/agents/:id/databases/:slot` | 删除该名称的配置，成功返回 `204`。不检查版本占用，后续访问会报缺少该库。 |
 | `POST` | `/platform/agents/:id/api-keys` | 签发调用密钥，可选正文 `{"name":"..."}`，返回 `{"id":"...","key":"dsh_..."}`。 |
 | `DELETE` | `/platform/agents/:id/api-keys` | 吊销调用密钥，正文 `{"keyId":"签发时返回的id"}`。 |
 
