@@ -24,7 +24,7 @@ import { VersionService } from '../apps/api/services/versions.ts'
 import type { RunAccepted, RunSnapshot, RunStreamEvent } from '@dsh-cloud/contracts'
 import { AgentRunHandler } from '../apps/agent-worker/run-handler.ts'
 import { startEchoServer } from '../examples/echo-server.ts'
-import { setDefaultModel, setProvider } from '../apps/api/services/models.ts'
+import { setDefaultModel, setModelGrant, setProvider } from '../apps/api/services/workspace-models.ts'
 import { AgentRuntime } from '../apps/agent-runtime/runtime/index.ts'
 import { ApiKeyService } from '../apps/api/services/api-keys.ts'
 import { createAgent, createSession } from '../apps/api/services/agents.ts'
@@ -78,8 +78,9 @@ async function smoke(postgres: ReturnType<typeof startTestPostgres>) {
   const sessionDatabase = postgres.database()
   await setSessionDatabase(credentials, agent.id, { config: sessionDatabase })
   const echo = await startEchoServer()
+  await setProvider(platform, workspaceId, 'echo', echo.provider)
   async function configureEcho(id: string) {
-    await setProvider(credentials, id, 'echo', echo.provider)
+    await setModelGrant(platform, id, 'echo', ['echo-1'])
     await setDefaultModel(credentials, id, { provider: 'echo', model: 'echo-1' })
   }
   await configureEcho(agent.id)

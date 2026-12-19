@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Boxes, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { protocols, providerPattern, reasoningLevels, type AgentModels, type ModelConfig, type ModelProvider, type ModelSelection } from '@dsh-cloud/contracts'
 import { usePlatform, platform, useWorkspace } from '../api'
-import { Editor, Feedback, IconButton, field } from '../ui'
+import { Editor, Feedback, IconButton, PageHeader, field } from '../ui'
 import './models.css'
 
 const protocolNames = {
@@ -32,51 +32,98 @@ export function ModelSelect({ providers, value, onChange, empty, disabled }: {
   </select>
 }
 
-type Action = { type: 'edit'; provider?: ModelProvider } | { type: 'remove'; provider: ModelProvider } | { type: 'default' }
+type Action = { type: 'edit'; provider?: ModelProvider } | { type: 'remove'; provider: ModelProvider }
 
-export function Models({ path }: { path: string }) {
-  const { canEdit } = useWorkspace()
+export function ModelLibrary() {
+  const { path, owner, name } = useWorkspace()
   const [action, setAction] = useState<Action>()
   const cache = useQueryClient()
-  const { data, error, isPending } = usePlatform<AgentModels>(path)
+  const { data, error } = usePlatform<ModelProvider[]>(path + '/models/providers')
   const close = () => setAction(undefined)
-  const save = async (route: string, body?: unknown) => {
-    await platform(path + route, body ? 'PUT' : 'DELETE', body)
-    await cache.invalidateQueries({ queryKey: [path] })
+  const save = async (id: string, body?: unknown) => {
+    await platform(path + '/models/providers/' + id, body ? 'PUT' : 'DELETE', body)
+    await cache.invalidateQueries()
   }
-  return <section className="panel model-panel">
-    <div className="panel-header">
-      <h2 className="panel-title"><Boxes size={17} />模型</h2>
-      {canEdit && <button className="btn btn-sm btn-secondary" disabled={!data} onClick={() => setAction({ type: 'edit' })}><Plus />添加连接</button>}
-    </div>
-    {error || isPending ? <Feedback error={error} /> : <>
-      {!data.providers.length ? <Feedback>添加服务连接并保存模型，即可在 Playground 或业务 API 中使用。</Feedback> : <>
-        <div className="kv-row">
-          <div className="kv-main"><strong>默认模型　{data.defaultModel ? data.defaultModel.provider + ' / ' + data.defaultModel.model : '未设置'}</strong>
-            <div className="kv-meta">仅用于尚未选择模型的会话。已有会话保留原选择。</div>
-          </div>
-          {canEdit && <button className="btn btn-sm btn-secondary" onClick={() => setAction({ type: 'default' })}>设置默认模型</button>}
-        </div>
-        {data.providers.map(p => <div className="kv-row" key={p.id}>
+  return <div className="page-container">
+    <PageHeader title="模型库" subtitle={name + ' 的共享连接。Agent 仅能使用运行配置中已授权的模型。'}>
+      {owner && <button className="btn btn-primary" disabled={!data} onClick={() => setAction({ type: 'edit' })}><Plus />添加连接</button>}
+    </PageHeader>
+    <section className="panel model-panel">
+      <div className="panel-header"><h2 className="panel-title"><Boxes size={17} />模型连接<span className="muted">{data?.length}</span></h2></div>
+      {error || !data ? <Feedback error={error} /> : !data.length ? <Feedback>暂无连接。空间所有者可添加服务商并启用模型。</Feedback> :
+        data.map(p => <div className="kv-row" key={p.id}>
           <div className="kv-main">
             <strong>{label(p)}</strong>
-            <div className="kv-meta"><span>{protocolNames[p.protocol]}</span><span>{p.baseURL}</span>{p.hasApiKey && '密钥已设置'}</div>
+            <div className="kv-meta"><span>{protocolNames[p.protocol]}</span><span>{p.baseURL}</span>密钥已设置</div>
             <div className="row">{p.models.length ? p.models.map(m => <span className="code-chip" key={m.id}>{label(m)}</span>) : '未添加模型'}</div>
           </div>
-          {canEdit && <div className="icon-actions">
+          {owner && <div className="icon-actions">
             <IconButton label={'编辑连接 ' + p.id} className="is-bordered" onClick={() => setAction({ type: 'edit', provider: p })}><Pencil /></IconButton>
             <IconButton label={'删除连接 ' + p.id} className="is-bordered is-danger" onClick={() => setAction({ type: 'remove', provider: p })}><Trash2 /></IconButton>
           </div>}
         </div>)}
+    </section>
+    {data && action?.type === 'edit' && <ProviderEditor providers={data} current={action.provider} close={close} save={save} />}
+    {action?.type === 'remove' && <Editor destructive title={'删除连接 ' + action.provider.id} submit="删除" onClose={close}
+      save={() => save(action.provider.id)}>删除后将移除此连接的所有模型和密钥。已有 Agent 授权时需先取消授权。</Editor>}
+  </div>
+}
+
+export function Models({ path }: { path: string }) {
+  const workspace = useWorkspace()
+  const cache = useQueryClient()
+  const library = usePlatform<ModelProvider[]>(workspace.path + '/models/providers')
+  const { data, error } = usePlatform<AgentModels>(path)
+  const [editing, setEditing] = useState<ModelProvider | 'default'>()
+  const close = () => setEditing(undefined)
+  async function save(route: string, body: unknown) {
+    await platform(path + route, 'PUT', body)
+    await cache.invalidateQueries({ queryKey: [path] })
+  }
+  const granted = (id: string) => data?.providers.find(p => p.id === id)?.models ?? []
+  return <section className="panel model-panel">
+    <div className="panel-header">
+      <h2 className="panel-title"><Boxes size={17} />模型<span className="muted">按连接授权</span></h2>
+      {workspace.canEdit && !!data?.providers.length &&
+        <button className="btn btn-sm btn-secondary" onClick={() => setEditing('default')}>设置默认模型</button>}
+    </div>
+    {error || library.error || !data || !library.data ? <Feedback error={error || library.error} /> : !library.data.length ?
+      <Feedback>空间模型库还没有连接，请由空间所有者添加。</Feedback> : <>
+        <div className="kv-row">
+          <div className="kv-main"><strong>默认模型　{data.defaultModel ? data.defaultModel.provider + ' / ' + data.defaultModel.model : '未设置'}</strong>
+            <div className="kv-meta">仅用于尚未选择模型的会话。已有会话保留原选择。</div>
+          </div>
+        </div>
+        {library.data.map(p => <div className="kv-row" key={p.id}>
+          <div className="kv-main">
+            <strong>{label(p)}</strong>
+            <div className="row">{granted(p.id).length ? granted(p.id).map(m => <span className="code-chip" key={m.id}>{label(m)}</span>) :
+              <span className="muted">{p.models.length ? '未授权' : '空间尚未启用模型'}</span>}</div>
+          </div>
+          {workspace.canEdit && !!p.models.length && <button className="btn btn-sm btn-secondary" onClick={() => setEditing(p)}>选择模型</button>}
+        </div>)}
+        {editing === 'default' ? <DefaultEditor data={data} close={close} save={model => save('/default', { model })} /> :
+          editing && <GrantEditor provider={editing} granted={granted(editing.id)} current={data.defaultModel} close={close}
+            save={modelIds => save('/grants/' + editing.id, { modelIds })} />}
       </>}
-      {action?.type === 'edit' && <ProviderEditor data={data} current={action.provider} close={close} save={save} />}
-      {action?.type === 'remove' && <Editor destructive title={'删除连接 ' + action.provider.id} submit="删除" onClose={close}
-        save={() => save('/providers/' + action.provider.id)}>
-        将撤销该连接的密钥授权并清空关联默认值。使用这些模型的会话需要重新选模，历史消息仍保留。
-      </Editor>}
-      {action?.type === 'default' && <DefaultEditor data={data} close={close} save={model => save('/default', { model })} />}
-    </>}
   </section>
+}
+
+function GrantEditor({ provider, granted, current, close, save }: {
+  provider: ModelProvider; granted: ModelConfig[]; current: ModelSelection | null; close: () => void; save: (ids: string[]) => Promise<void>
+}) {
+  const [ids, setIds] = useState(granted.map(m => m.id))
+  const all = ids.length === provider.models.length
+  return <Editor title={'选择模型 · ' + provider.name} onClose={close} save={() => save(ids)}>
+    <div className="spread"><strong>已授权 {ids.length} / {provider.models.length}</strong>
+      <button className="btn btn-sm btn-secondary" type="button" onClick={() => setIds(all ? [] : provider.models.map(m => m.id))}>
+        {all ? '取消全选' : '全选'}</button></div>
+    <div className="model-candidates">{provider.models.map(model => <label key={model.id}>
+      <input type="checkbox" checked={ids.includes(model.id)} onChange={e => setIds(e.target.checked ? [...ids, model.id] : ids.filter(id => id !== model.id))} />
+      {label(model)}</label>)}</div>
+    <span className="field-hint">勾选后，该 Agent 的所有版本均可读取此连接的密钥。取消全部授权将移除该连接的凭据。</span>
+    {current?.provider === provider.id && !ids.includes(current.model) && <span className="model-warning">保存后将同时清空默认模型。</span>}
+  </Editor>
 }
 
 function DefaultEditor({ data, close, save }: { data: AgentModels; close: () => void; save: (model: ModelSelection | null) => Promise<void> }) {
@@ -87,8 +134,8 @@ function DefaultEditor({ data, close, save }: { data: AgentModels; close: () => 
   </Editor>
 }
 
-function ProviderEditor({ data, current, close, save }: {
-  data: AgentModels; current?: ModelProvider; close: () => void; save: (route: string, body: unknown) => Promise<void>
+function ProviderEditor({ providers, current, close, save }: {
+  providers: ModelProvider[]; current?: ModelProvider; close: () => void; save: (route: string, body: unknown) => Promise<void>
 }) {
   const catalog = usePlatform<ModelProvider[]>('/models/catalog')
   const [preset, setPreset] = useState(current?.id ?? '')
@@ -101,8 +148,8 @@ function ProviderEditor({ data, current, close, save }: {
   const candidates = catalog.data?.find(p => p.id === preset)?.models
   const removed = current?.models.some(m => !models.some(n => n.id === m.id))
   return <Editor title={current ? '编辑模型连接' : '添加模型连接'} onClose={close} save={async form => {
-    if (!current && data.providers.some(p => p.id === id)) throw new Error('连接 ID 已存在，请编辑已有连接。')
-    await save('/providers/' + id, { name: name.trim(), protocol, baseURL: baseURL.trim(), apiKey: field(form, 'key') || undefined,
+    if (!current && providers.some(p => p.id === id)) throw new Error('连接 ID 已存在，请编辑已有连接。')
+    await save(id, { name: name.trim(), protocol, baseURL: baseURL.trim(), apiKey: field(form, 'key') || undefined,
       previousBaseURL: changed ? current.baseURL : undefined, models })
   }}>
     <label className="field">服务商预设<select className="select" value={candidates ? preset : ''} onChange={e => {
@@ -139,7 +186,7 @@ function ProviderEditor({ data, current, close, save }: {
     {models.map((m, index) => <ModelFields key={index} model={m}
       update={patch => setModels(models.map((model, i) => i === index ? { ...model, ...patch } : model))}
       remove={() => setModels(models.filter((_, i) => i !== index))} />)}
-    {removed && <span className="model-warning">移除模型会清空关联默认值，原会话续聊时需要重新选模。</span>}
+    {removed && <span className="model-warning">移除已授权的模型前，请先在相关 Agent 的运行配置中取消授权。</span>}
   </Editor>
 }
 

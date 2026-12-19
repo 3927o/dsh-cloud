@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { HashRouter, Link, Navigate, Route, Routes, useNavigate, useParams } from 'react-router'
 import { QueryClient, QueryClientProvider, useIsFetching, useQueryClient } from '@tanstack/react-query'
 import * as Dropdown from '@radix-ui/react-dropdown-menu'
-import { Check, ChevronDown, Layers, LayoutGrid, RefreshCw, Users, SlidersHorizontal, SquareTerminal } from 'lucide-react'
+import { Boxes, Check, ChevronDown, Layers, LayoutGrid, RefreshCw, Users, SlidersHorizontal, SquareTerminal } from 'lucide-react'
 import type { User, Workspace } from '@dsh-cloud/contracts'
 import { WorkspaceContext, cache, usePlatform, useUser, useWorkspace, type Agent, type SystemInfo } from './api'
 import { AgentAvatar, Brand, Feedback, short } from './ui'
@@ -11,6 +11,7 @@ import '../tokens.css'
 import '../styles.css'
 import './console.css'
 import { Auth } from './pages/Auth'
+import { ModelLibrary } from './pages/Models'
 import { Members } from './pages/Members'
 import { Account, NoWorkspace, WorkspaceMenu } from './Account'
 import { Agents } from './pages/Agents'
@@ -52,6 +53,7 @@ function Console({ user }: { user: User }) {
 
 const workspacePages = [
   { id: 'agents', title: 'Agents', Icon: LayoutGrid },
+  { id: 'models', title: '模型库', Icon: Boxes },
   { id: 'members', title: '成员', Icon: Users },
 ]
 const agentPages = [
@@ -132,6 +134,7 @@ function Dashboard({ user, spaces, system }: { user: User; spaces: Workspace[]; 
     <main className="main-workspace" key={agent?.id} ref={workspace} tabIndex={-1}>
       {error || isPending ? <Feedback error={error} /> : <>
         {page === 'agents' && <Agents agents={agents} selected={agent?.id} />}
+        {page === 'models' && <ModelLibrary />}
         {page === 'members' && <Members userId={user.id} />}
         {page === 'versions' && <Versions agent={agent} system={system} />}
         {page === 'config' && <Config agent={agent} onStorageChange={() => resetPlayground(n => n + 1)} />}

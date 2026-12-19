@@ -8,7 +8,7 @@ import { SessionAlreadyOwnedError, SessionPersistenceNotFoundError } from '@deep
 import { openPlatformDatabase } from '@dsh-cloud/platform-database'
 import { SecretBox } from '@dsh-cloud/platform'
 import { startEchoServer } from '../examples/echo-server.ts'
-import { setDefaultModel, setProvider } from '../apps/api/services/models.ts'
+import { setDefaultModel, setModelGrant, setProvider } from '../apps/api/services/workspace-models.ts'
 import { platformDrivers } from '@dsh-cloud/database/drivers'
 import { AgentRuntime } from '../apps/agent-runtime/runtime/index.ts'
 import { RuntimeCredentials } from '../apps/agent-worker/credentials.ts'
@@ -33,13 +33,14 @@ async function fixture(t: TestContext) {
     await echo.close()
     await db.close()
   })
+  await setProvider(platform, workspaceId, 'echo', echo.provider)
   async function worker(name: string) {
     const { id } = await createAgent(db, workspaceId, name)
     const config = postgres.database()
     await setSessionDatabase(credentials, id, { config })
     const sessions = await platformDrivers.open(config)
     t.after(() => sessions.close())
-    await setProvider(credentials, id, 'echo', echo.provider)
+    await setModelGrant(platform, id, 'echo', ['echo-1'])
     await setDefaultModel(credentials, id, { provider: 'echo', model: 'echo-1' })
     const runtime = new AgentRuntime({ credentials: access.forAgent(id), profileDir: resolve('examples/echo-agent') })
     workers.push(runtime)

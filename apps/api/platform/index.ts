@@ -7,6 +7,7 @@ import { authenticate, type Identity } from '../services/auth.ts'
 import { requireRole } from '../services/workspaces.ts'
 import { authRoutes } from './auth.ts'
 import { workspaceRoutes } from './workspaces.ts'
+import { modelRoutes } from './models.ts'
 import { agentRoutes } from './agents.ts'
 import { playgroundRoutes } from './playground.ts'
 
@@ -42,6 +43,7 @@ export async function platformRoutes(server: FastifyInstance, options: ServerOpt
   })
   authRoutes(server, options)
   workspaceRoutes(server, options)
+  modelRoutes(server, options)
   agentRoutes(server, options)
   await server.register(playgroundRoutes, { ...options, prefix: '/agents/:agentId/playground' })
 }

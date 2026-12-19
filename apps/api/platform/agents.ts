@@ -8,7 +8,6 @@ import { editDatabase, listDatabases, setDatabase, testDatabase } from '../servi
 import { getSessionDatabase, setSessionDatabase, testSessionDatabase, type SessionBinding } from '../services/session-database.ts'
 import { listCredentials, setCredential } from '../services/credentials.ts'
 import type { ServerOptions } from '../server.ts'
-import { modelRoutes } from './models.ts'
 
 export const maxUploadBytes = 64 * 1024 * 1024
 type AgentParams = { agentId: string }
@@ -31,7 +30,6 @@ const slot = { type: 'object', properties: { slot: { type: 'string', pattern: '^
 export function agentRoutes(server: FastifyInstance, options: ServerOptions) {
   const { db, credentials, apiKeys, versions } = options
   server.addContentTypeParser('application/gzip', { parseAs: 'buffer', bodyLimit: maxUploadBytes }, (_request, body, done) => done(null, body))
-  modelRoutes(server, credentials)
   server.get('/system', async () => ({ nodeVersion: process.versions.node, dshVersion: DSH_VERSION, profileBaseVersion: BASE_VERSION,
     databaseType: options.config.type, maxUploadBytes }))
   server.get('/workspaces/:wid/agents', request => listAgents(db, request.workspaceId))

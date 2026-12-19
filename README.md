@@ -30,7 +30,7 @@
 ### 核心能力
 
 - **宿主统一管理服务**　宿主为 Profile 注入 `sessionPersistence`、`credentials` 和 `databases`，并在启动时检查服务是否被覆盖。当前阶段只应运行可信 Profile，插件可以读取所属 Agent 的数据库和模型凭据。
-- **按 Agent 配置模型**　在「运行配置 → 模型」管理连接和可选模型。业务 API 与 Playground 可以在同一会话中切换模型，换网关或轮换密钥无需重新发布 Profile。
+- **空间模型库**　所有者统一管理连接，每个 Agent 在「运行配置 → 模型」选择获准使用的模型及默认值。业务 API 与 Playground 可以在同一会话中切换模型，换网关或轮换密钥无需重新发布 Profile。
 - **上传即预检**　上传 `.tgz` 后先做静态检查，再安装依赖和启动预检。预检只提供空的只读凭据，允许获取数据库句柄，禁止实际读写。激活需要同时满足版本就绪和 Agent 已配置会话库。
 - **按版本切换**　新请求绑定当前激活版本。旧版本继续处理此前已受理的排队及运行中任务，全部结束后回收。
 - **执行与观测**　平台通过事务 Outbox 派发任务，同会话互斥，支持 `requestId` 幂等、取消及 SSE 断线续传。
@@ -87,7 +87,7 @@ flowchart LR
 - `packages/database-driver-postgres` 和 `packages/database-driver-mysql` 分别管理引擎依赖、事务、只读访问与建表锁。
 - `packages/queue`：BullMQ 队列发布/消费封装与 Redis 取消频道。
 - `packages/config` & `packages/contracts`：环境变量加载与跨进程契约类型。
-- `examples/echo-agent` 是最小 Profile。联调时在 Runtime 所在机器运行 `node examples/echo-server.ts`，在模型页添加 `echo` 连接，选 OpenAI Chat Completions，地址填 `http://127.0.0.1:8099/v1`，使用任意临时非空密钥，将 `echo-1` 添加为默认模型。示例服务只监听本机，不校验密钥。
+- `examples/echo-agent` 是最小 Profile。联调时在 Runtime 所在机器运行 `node examples/echo-server.ts`，在工作空间的模型库添加 `echo` 连接，选 OpenAI Chat Completions，地址填 `http://127.0.0.1:8099/v1`，使用任意临时非空密钥，授权 Agent 使用 `echo-1` 并设为默认模型。示例服务只监听本机，不校验密钥。
 
 ---
 
@@ -358,13 +358,13 @@ tar -czf ../my-agent.tgz package.json pnpm-lock.yaml pnpm-workspace.yaml vendor 
 
 ### C. 平台管理手册（Platform API）
 
-打开[控制台](http://127.0.0.1:3000/console/)注册或登录。控制台与 `/platform/*` 同源部署，开发时由 Vite 代理，详见[控制台说明](apps/web/README.md)。使用空的 PostgreSQL 或 MySQL 平台库，当前结构版本为 9。账号开放注册，注册者即可上传 Profile，请将**整个站点和 API** 限制在可信网络内。
+打开[控制台](http://127.0.0.1:3000/console/)注册或登录。控制台与 `/platform/*` 同源部署，开发时由 Vite 代理，详见[控制台说明](apps/web/README.md)。使用空的 PostgreSQL 或 MySQL 平台库，当前结构版本为 10。账号开放注册，注册者即可上传 Profile，请将**整个站点和 API** 限制在可信网络内。
 
 #### 登录和权限
 
 用户名为 3～32 位英文字母、数字、下划线或连字符，统一转小写。密码为 8～128 位，服务端使用随机盐和 scrypt 保存哈希。注册和登录成功返回 `{id,username,displayName}`，并设置为期 7 天的 `dsh_session`（HttpOnly、SameSite=Lax、Path=/platform）。所有写请求都必须携带与站点一致的 `Origin`，包括注册和登录。未登录返回 `401`，来源不符或角色不足返回 `403`，非成员访问空间或 Agent 返回 `404`。
 
-注册时自动创建工作空间，创建者为所有者。所有者（`owner`）管理空间和成员。成员（`member`）和所有者都能管理 Agent、版本、凭据和 API Key。访客（`viewer`）可以查看成员、Agent 与配置概览，也可以在 Playground 对话。访客不能修改配置或查看 API Key。退出或调整角色后，权限从下一次请求起生效。退出空间不会吊销已经签发的业务 Key。
+注册时自动创建工作空间，创建者为所有者。所有者（`owner`）管理空间、成员和模型库。成员（`member`）和所有者都能管理 Agent、版本、模型授权、凭据和 API Key。访客（`viewer`）可以查看成员、Agent 与配置概览，也可以在 Playground 对话。访客不能修改配置或查看 API Key。退出或调整角色后，权限从下一次请求起生效。退出空间不会吊销已经签发的业务 Key。
 
 下表均相对 `/platform`。请求体默认使用 JSON，成功默认返回 `200`，无正文的写操作返回 `204`。失败信息见 `message`。
 
@@ -390,11 +390,13 @@ tar -czf ../my-agent.tgz package.json pnpm-lock.yaml pnpm-workspace.yaml vendor 
 
 #### 模型连接
 
-连接和默认值都只属于当前 Agent。`PUT` 提交完整连接，`name` 是显示名称，URL 中的 Provider ID 匹配 `^[a-z][a-z0-9-]{0,63}$`。`protocol` 取 `openai-completions`、`openai-responses` 或 `anthropic-messages`。`baseURL` 必须是 HTTP(S) 根地址，不含用户名、密码、空白、查询参数或片段。新增时必填 `apiKey`，原地址更新时可省略以保留密钥。
+连接属于工作空间。所有者新建连接后，在 Agent 侧按连接勾选模型，再设置默认值。创建连接不会自动授权。修改连接时，平台在同一事务内只更新已授权 Agent 的加密凭据，保留每个 Agent 的模型子集。不能删除已被授权的连接或模型，冲突返回 `409` 和关联 Agent 名称。
+
+`PUT` 提交完整连接，`name` 是显示名称，URL 中的 Provider ID 匹配 `^[a-z][a-z0-9-]{0,63}$`。`protocol` 取 `openai-completions`、`openai-responses` 或 `anthropic-messages`。`baseURL` 必须是 HTTP(S) 根地址，不含用户名、密码、空白、查询参数或片段。新增时必填 `apiKey`，原地址更新时可省略以保留密钥。
 
 **更换地址前请确认历史消息和工具结果可以发往新地址**，包括当前 Run 的下一次调用。更换时填写新密钥，并提交 `previousBaseURL` 确认原地址。不匹配返回 `409`。删除连接后不再发放密钥，已发出的请求无法撤回。
 
-`models` 是完整白名单。空数组停用该连接的全部模型。每项必填 `id`（同连接内唯一、无空白、最长 256 字符），其余字段可省略以使用适配器默认能力。
+`models` 是完整白名单。没有 Agent 引用时可传空数组停用该连接。每项必填 `id`（同连接内唯一、无空白、最长 256 字符），其余字段可省略以使用适配器默认能力。
 
 | 字段 | 含义 |
 |---|---|
@@ -417,10 +419,12 @@ tar -czf ../my-agent.tgz package.json pnpm-lock.yaml pnpm-workspace.yaml vendor 
 | `POST` | `/platform/agents/:id/versions` | 上传 `.tgz` 构建并预检，变更说明可用表单字段 `summary` 或 URI 编码的请求头 `x-version-summary`，返回 `201` 版本详情（失败版本自动清理安装目录并保留报告）。 |
 | `GET` | `/platform/agents/:id/versions/:vid` | 查询版本状态与完整 `preflightReport`（含安装日志与错误原因）。 |
 | `POST` | `/platform/agents/:id/versions/:vid/activate` | 激活或回滚到指定版本。版本未就绪或缺少会话库时返回 `409`。 |
-| `GET` | `/platform/models/catalog` | 内置 DeepSeek、OpenAI 和 Anthropic 的预设地址、协议与候选模型。只有保存到 Agent 的模型才可选。 |
+| `GET` | `/platform/models/catalog` | 内置 DeepSeek、OpenAI 和 Anthropic 的预设地址、协议与候选模型。只有已授权给 Agent 的模型才可选。 |
 | `GET` | `/platform/agents/:id/models` | 返回 `{providers, defaultModel}`，默认值可为 `null`。每条连接含 `id` 和 `hasApiKey`，不返回密钥。 |
-| `PUT` | `/platform/agents/:id/models/providers/:provider` | 创建或替换一条连接，正文包含 `name,protocol,baseURL,models`，密钥与地址变更见上文。 |
-| `DELETE` | `/platform/agents/:id/models/providers/:provider` | 删除指定连接及所属模型。 |
+| `GET` | `/platform/workspaces/:wid/models/providers` | 空间连接与模型清单，包含 `id,name,protocol,baseURL,models,hasApiKey`，不返回密钥。 |
+| `PUT` | `/platform/workspaces/:wid/models/providers/:provider` | 创建或替换一条连接，正文包含 `name,protocol,baseURL,models`，密钥与地址变更见上文。 |
+| `DELETE` | `/platform/workspaces/:wid/models/providers/:provider` | 删除无引用的连接及所属模型。 |
+| `PUT` | `/platform/agents/:id/models/grants/:provider` | 用 `{"modelIds":["echo-1"]}` 替换该连接下的授权。空数组移除整条连接凭据。按 Agent 所在空间查找连接，缺失返回 `404`，模型未启用返回 `400`。 |
 | `PUT` | `/platform/agents/:id/models/default` | 设置默认模型，传 `{"model":null}` 清空。 |
 | `GET` | `/platform/agents/:id/credentials` | 凭据名称、脱敏预览和更新时间。 |
 | `GET` | `/platform/agents/:id/session-database` | 未配置返回 `{"configured":false}`。已配置返回 `configured: true` 和 `type`、脱敏的 `target`、`poolSize`、`updatedAt`。 |
