@@ -4,7 +4,7 @@
 
 业务方编写包含提示词和业务插件的 **Profile** 并打包上传。平台宿主统一托管模型连接、会话持久化、密钥加密管理、业务数据库连接池、任务队列、进程隔离与灰度回滚。
 
-> **当前版本基线**：精确锁定 DSH `0.2.3-alpha.3` 与基础底座 `@dsh-cloud/profile-base@0.2.3-alpha.3-1`（Cordis 使用各包实际独立版本号）。v2 实施细节与方案差异见 [docs/实施说明-v2.md](docs/实施说明-v2.md)。
+> **当前版本基线**：精确锁定 DSH `0.2.3-alpha.3` 与基础底座 `@dsh-cloud/profile-base@0.2.3-alpha.3-1`（Cordis 使用各包实际独立版本号）。v2 实施细节与方案差异见 [docs/versions/v2-实施进度.md](docs/versions/v2-实施进度.md)。
 
 ---
 
