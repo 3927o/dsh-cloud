@@ -87,7 +87,8 @@ flowchart LR
 - `packages/database-driver-postgres` 和 `packages/database-driver-mysql` 分别管理引擎依赖、事务、只读访问与建表锁。
 - `packages/queue`：BullMQ 队列发布/消费封装与 Redis 取消频道。
 - `packages/config` & `packages/contracts`：环境变量加载与跨进程契约类型。
-- `examples/echo-agent` 是最小 Profile。联调时在 Runtime 所在机器运行 `node examples/echo-server.ts`，在工作空间的模型库添加 `echo` 连接，选 OpenAI Chat Completions，地址填 `http://127.0.0.1:8099/v1`，使用任意临时非空密钥，授权 Agent 使用 `echo-1` 并设为默认模型。示例服务只监听本机，不校验密钥。
+- [平台介绍 Agent](examples/platform-guide/README.md) 是一个只配置系统提示词的最小 Profile。给它授权对话模型后，可以在 Playground 询问部署、调试和业务接入步骤。
+- `examples/echo-server.ts` 提供本地回显模型，供自动化测试和离线联调使用。它会忽略系统提示词，原样返回输入并加上 `echo:` 前缀。
 
 ---
 
@@ -115,7 +116,7 @@ node --test scripts/*.test.ts
 npm run smoke
 ```
 
-- `npm run profiles:prepare`：打包本地 `packages/profile-base` 生成 tarball 并放入 `examples/echo-agent/vendor/`，同时更新示例的 `pnpm-lock.yaml`（待基础包发布至 npm 后可移除示例中的 override）。
+- `npm run profiles:prepare` 将本地 `packages/profile-base` 打包到 `examples/platform-guide/vendor/`，并更新示例的 `pnpm-lock.yaml`。上传步骤见[打包和运行](examples/platform-guide/README.md#打包和运行)。
 - 运行测试和冒烟检查需要本机 Docker。两条命令自动启动临时 `postgres:17-alpine` 容器，每个用例独立建库，结束后移除容器。它们不使用部署配置，平台运行和上传预检也不依赖 Docker。
 - `node --test scripts/*.test.ts` 验证 Agent 隔离、凭据串行修改、会话切库和写租约、只读业务库、事务更新和连接回收。
 - `npm run smoke` 在临时 PostgreSQL 实例中分开创建平台库和会话库，进程内直接派发 Outbox 任务，无需 Redis。覆盖预检隔离、Runtime 重启后续聊、API 历史读取、幂等冲突、并发互斥与 SSE 续传。
@@ -190,7 +191,7 @@ npm run start:worker
 
 ### B. 开发一个 Agent Profile（无需平台源码）
 
-外部开发者不需要克隆 `dsh-cloud` 源码，只需创建一个标准 Profile 目录，打包上传即可。完整最小示例见 [examples/echo-agent/](examples/echo-agent/)。
+外部开发者不需要克隆 `dsh-cloud` 源码，只需创建一个标准 Profile 目录，打包上传即可。完整最小示例见 [examples/platform-guide/](examples/platform-guide/)。
 
 #### 1. 目录结构
 
@@ -328,11 +329,11 @@ export function apply(ctx: Context): void {
 import { bootProfile, wrapRunInput } from '@dsh-cloud/profile-base'
 
 const ctx = await bootProfile(profileDir, {
-  patches: localHostPatches, // 为示例注入 echo 适配器及本地持久化/凭据/数据库插件（仓库内可参考 apps/agent-runtime/plugins/local-databases.ts）
+  patches: localHostPatches, // 由调试宿主注入模型、持久化、凭据和数据库插件
 })
 const { agent, dispose } = await ctx.agents.create({
   sessionId: 'dev-1',
-  agentOptions: { provider: 'echo', model: 'echo-1' },
+  agentOptions: { provider: 'shop', model: 'chat-pro' },
 })
 try {
   agent.followup(wrapRunInput('你好', { userId: 'u1' }))
@@ -434,7 +435,7 @@ Agent 的 `sessionDatabaseVersion` 是会话库目标的不透明标识，未绑
 | `GET` | `/platform/workspaces/:wid/models/providers` | 空间连接与模型清单，包含 `id,name,protocol,baseURL,models,hasApiKey`，不返回密钥。 |
 | `PUT` | `/platform/workspaces/:wid/models/providers/:provider` | 创建或替换一条连接，正文包含 `name,protocol,baseURL,models`，密钥与地址变更见上文。 |
 | `DELETE` | `/platform/workspaces/:wid/models/providers/:provider` | 删除无引用的连接及所属模型。 |
-| `PUT` | `/platform/agents/:id/models/grants/:provider` | 用 `{"modelIds":["echo-1"]}` 替换该连接下的授权。空数组移除整条连接凭据。按 Agent 所在空间查找连接，缺失返回 `404`，模型未启用返回 `400`。 |
+| `PUT` | `/platform/agents/:id/models/grants/:provider` | 用 `{"modelIds":["chat-pro"]}` 替换该连接下的授权。空数组移除整条连接凭据。按 Agent 所在空间查找连接，缺失返回 `404`，模型未启用返回 `400`。 |
 | `PUT` | `/platform/agents/:id/models/default` | 设置默认模型，传 `{"model":null}` 清空。 |
 | `GET` | `/platform/agents/:id/credentials` | 凭据名称、脱敏预览和更新时间。 |
 | `GET`、`POST` | `/platform/workspaces/:wid/databases` | 查询列表或创建数据库连接，字段见上文。 |

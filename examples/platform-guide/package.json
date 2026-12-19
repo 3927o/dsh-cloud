@@ -1,5 +1,5 @@
 {
-  "name": "echo-agent",
+  "name": "platform-guide",
   "private": true,
   "type": "module",
   "dependencies": {

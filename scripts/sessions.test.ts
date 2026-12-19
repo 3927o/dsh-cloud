@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { resolve } from 'node:path'
 import { after, test, type TestContext } from 'node:test'
-import { bindTestSessions, startTestPostgres, testWorkspace } from './smoke.ts'
+import { bindTestSessions, exampleProfileDir, startTestPostgres, testWorkspace } from './smoke.ts'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { SessionAlreadyOwnedError, SessionPersistenceNotFoundError } from '@deepseek-ai/dsh-session-persistence'
 import { openPlatformDatabase } from '@dsh-cloud/platform-database'
@@ -41,7 +40,7 @@ async function fixture(t: TestContext) {
     t.after(() => sessions.close())
     await setModelGrant(platform, id, 'echo', ['echo-1'])
     await setDefaultModel(credentials, id, { provider: 'echo', model: 'echo-1' })
-    const runtime = new AgentRuntime({ credentials: access.forAgent(id), profileDir: resolve('examples/echo-agent') })
+    const runtime = new AgentRuntime({ credentials: access.forAgent(id), profileDir: exampleProfileDir })
     workers.push(runtime)
     await runtime.init()
     const { sessionId } = await createSession(db, id)

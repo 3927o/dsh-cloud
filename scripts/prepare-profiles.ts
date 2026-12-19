@@ -1,4 +1,4 @@
-/** Build portable example Profiles without publishing the base bundle to a registry. */
+/** Prepare the example Profile without publishing the base bundle to a registry. */
 import { execFileSync } from 'node:child_process'
 import { mkdir, copyFile, readFile } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
@@ -11,9 +11,7 @@ function run(command: string, args: string[], cwd: string) {
 }
 run('npm', ['pack', '--pack-destination', artifacts], join(root, 'packages/profile-base'))
 const { version } = JSON.parse(await readFile(join(root, 'packages/profile-base/package.json'), 'utf8'))
-for (const dir of ['examples/echo-agent']) {
-  const path = join(root, dir)
-  await mkdir(join(path, 'vendor'), { recursive: true })
-  await copyFile(join(artifacts, `dsh-cloud-profile-base-${version}.tgz`), join(path, 'vendor/dsh-cloud-profile-base.tgz'))
-  run('pnpm', ['install', '--ignore-scripts'], path)
-}
+const profile = join(root, 'examples/platform-guide')
+await mkdir(join(profile, 'vendor'), { recursive: true })
+await copyFile(join(artifacts, `dsh-cloud-profile-base-${version}.tgz`), join(profile, 'vendor/dsh-cloud-profile-base.tgz'))
+run('pnpm', ['install', '--ignore-scripts'], profile)

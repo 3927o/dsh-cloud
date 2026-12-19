@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { after, test, type TestContext } from 'node:test'
-import { bindTestSessions, startTestPostgres, testWorkspace } from './smoke.ts'
+import { bindTestSessions, exampleProfileDir, startTestPostgres, testWorkspace } from './smoke.ts'
 import { Context } from '@deepseek-ai/cordis'
 import { credentialKey, credentialRef } from '@deepseek-ai/dsh-credentials'
 import { openPlatformDatabase, VersionEntity } from '@dsh-cloud/platform-database'
@@ -40,7 +40,7 @@ test('one database plugin maps arbitrary names to Agent credentials and enforces
   const { id: databaseId } = await createDatabase(platform, workspaceId, { name: 'orders', ...orders })
   await bindDatabase(platform, workspaceId, id, { slot: 'sessions' }, { databaseId })
   for (const name of ['orders', 'reports']) await bindDatabase(platform, workspaceId, id, { slot: name }, { databaseId, readonly: true })
-  const agent = new AgentRuntime({ profileDir: resolve('examples/echo-agent'), credentials: runtime.forAgent(id) })
+  const agent = new AgentRuntime({ profileDir: exampleProfileDir, credentials: runtime.forAgent(id) })
   await agent.init()
   const ctx = agent.context
   const writer = ctx.databases.get('sessions')

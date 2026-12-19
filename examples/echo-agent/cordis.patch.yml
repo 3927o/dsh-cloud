@@ -1,5 +1,0 @@
-- id: system-prompt
-  config:
-    includeHarnessIdentity: false
-    includeRuntimeContext: false
-    personaPrefix: You repeat what the user says.

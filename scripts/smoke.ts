@@ -32,6 +32,8 @@ import { setCredential } from '../apps/api/services/credentials.ts'
 import { RunService } from '../apps/api/services/runs.ts'
 import { createServer } from '../apps/api/server.ts'
 
+export const exampleProfileDir = resolve(import.meta.dirname, '../examples/platform-guide')
+
 /** One disposable local instance per process, a fresh database per fixture. Never read deployment settings. */
 export function startTestPostgres() {
   const password = randomBytes(24).toString('hex')
@@ -71,7 +73,7 @@ if (import.meta.main) {
 }
 
 async function smoke(postgres: ReturnType<typeof startTestPostgres>) {
-  const profileDir = resolve(process.argv[2] ?? join(import.meta.dirname, '../examples/echo-agent'))
+  const profileDir = process.argv[2] ? resolve(process.argv[2]) : exampleProfileDir
   const dir = mkdtempSync(join(tmpdir(), 'dsh-cloud-smoke-'))
   const config = postgres.database()
   const secrets = new SecretBox(randomBytes(32).toString('base64'))
