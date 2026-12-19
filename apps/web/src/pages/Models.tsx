@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Boxes, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { protocols, providerPattern, reasoningLevels, type AgentModels, type ModelConfig, type ModelProvider, type ModelSelection } from '@dsh-cloud/contracts'
-import { useAdmin, useApi } from '../api'
+import { usePlatform, platform, useWorkspace } from '../api'
 import { Editor, Feedback, IconButton, field } from '../ui'
 import './models.css'
 
@@ -35,19 +35,19 @@ export function ModelSelect({ providers, value, onChange, empty, disabled }: {
 type Action = { type: 'edit'; provider?: ModelProvider } | { type: 'remove'; provider: ModelProvider } | { type: 'default' }
 
 export function Models({ path }: { path: string }) {
+  const { canEdit } = useWorkspace()
   const [action, setAction] = useState<Action>()
-  const api = useApi()
   const cache = useQueryClient()
-  const { data, error, isPending } = useAdmin<AgentModels>(path)
+  const { data, error, isPending } = usePlatform<AgentModels>(path)
   const close = () => setAction(undefined)
   const save = async (route: string, body?: unknown) => {
-    await api.admin(path + route, body ? 'PUT' : 'DELETE', body)
+    await platform(path + route, body ? 'PUT' : 'DELETE', body)
     await cache.invalidateQueries({ queryKey: [path] })
   }
   return <section className="panel model-panel">
     <div className="panel-header">
       <h2 className="panel-title"><Boxes size={17} />模型</h2>
-      <button className="btn btn-sm btn-secondary" disabled={!data} onClick={() => setAction({ type: 'edit' })}><Plus />添加连接</button>
+      {canEdit && <button className="btn btn-sm btn-secondary" disabled={!data} onClick={() => setAction({ type: 'edit' })}><Plus />添加连接</button>}
     </div>
     {error || isPending ? <Feedback error={error} /> : <>
       {!data.providers.length ? <Feedback>添加服务连接并保存模型，即可在 Playground 或业务 API 中使用。</Feedback> : <>
@@ -55,7 +55,7 @@ export function Models({ path }: { path: string }) {
           <div className="kv-main"><strong>默认模型　{data.defaultModel ? data.defaultModel.provider + ' / ' + data.defaultModel.model : '未设置'}</strong>
             <div className="kv-meta">仅用于尚未选择模型的会话。已有会话保留原选择。</div>
           </div>
-          <button className="btn btn-sm btn-secondary" onClick={() => setAction({ type: 'default' })}>设置默认模型</button>
+          {canEdit && <button className="btn btn-sm btn-secondary" onClick={() => setAction({ type: 'default' })}>设置默认模型</button>}
         </div>
         {data.providers.map(p => <div className="kv-row" key={p.id}>
           <div className="kv-main">
@@ -63,10 +63,10 @@ export function Models({ path }: { path: string }) {
             <div className="kv-meta"><span>{protocolNames[p.protocol]}</span><span>{p.baseURL}</span>{p.hasApiKey && '密钥已设置'}</div>
             <div className="row">{p.models.length ? p.models.map(m => <span className="code-chip" key={m.id}>{label(m)}</span>) : '未添加模型'}</div>
           </div>
-          <div className="icon-actions">
+          {canEdit && <div className="icon-actions">
             <IconButton label={'编辑连接 ' + p.id} className="is-bordered" onClick={() => setAction({ type: 'edit', provider: p })}><Pencil /></IconButton>
             <IconButton label={'删除连接 ' + p.id} className="is-bordered is-danger" onClick={() => setAction({ type: 'remove', provider: p })}><Trash2 /></IconButton>
-          </div>
+          </div>}
         </div>)}
       </>}
       {action?.type === 'edit' && <ProviderEditor data={data} current={action.provider} close={close} save={save} />}
@@ -90,7 +90,7 @@ function DefaultEditor({ data, close, save }: { data: AgentModels; close: () => 
 function ProviderEditor({ data, current, close, save }: {
   data: AgentModels; current?: ModelProvider; close: () => void; save: (route: string, body: unknown) => Promise<void>
 }) {
-  const catalog = useAdmin<ModelProvider[]>('/models/catalog')
+  const catalog = usePlatform<ModelProvider[]>('/models/catalog')
   const [preset, setPreset] = useState(current?.id ?? '')
   const [id, setId] = useState(current?.id ?? '')
   const [name, setName] = useState(current?.name ?? '')

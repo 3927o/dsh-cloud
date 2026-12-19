@@ -1,4 +1,4 @@
-import { IsNull, Not } from 'typeorm'
+import { In, IsNull, Not } from 'typeorm'
 import type { CredentialRecord } from '@deepseek-ai/dsh-credentials/types'
 import type { DatabaseAccess, EntityManager } from '@dsh-cloud/database-client'
 import { PlatformError, SESSION_CREDENTIAL, type SecretBox } from '@dsh-cloud/platform'
@@ -7,9 +7,9 @@ import { CredentialEntity, type CredentialRow } from './platform-entities.ts'
 type Address = Pick<CredentialRow, 'owner_id' | 'key' | 'kind'>
 type Value = string | CredentialRecord
 
-export async function sessionDatabaseOwners(m: EntityManager, agentId?: string) {
+export async function sessionDatabaseOwners(m: EntityManager, agentId?: string | string[]) {
   const rows = await m.getRepository(CredentialEntity).find({
-    where: { kind: 'session-database', key: SESSION_CREDENTIAL, ...(agentId ? { owner_id: agentId } : {}) },
+    where: { kind: 'session-database', key: SESSION_CREDENTIAL, ...(agentId ? { owner_id: Array.isArray(agentId) ? In(agentId) : agentId } : {}) },
     select: { owner_id: true },
   })
   return new Set(rows.map(row => row.owner_id))

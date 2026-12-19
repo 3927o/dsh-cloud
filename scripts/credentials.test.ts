@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, test, type TestContext } from 'node:test'
-import { startTestPostgres } from './smoke.ts'
+import { startTestPostgres, testWorkspace } from './smoke.ts'
 import { Context } from '@deepseek-ai/cordis'
 import { credentialKey, credentialRef } from '@deepseek-ai/dsh-credentials'
 import { openPlatformDatabase, VersionEntity } from '@dsh-cloud/platform-database'
@@ -30,12 +30,12 @@ async function fixture(t: TestContext) {
     await platform.db.close()
     await rm(dir, { recursive: true, force: true })
   })
-  return { ...platform, dir, runtime: new RuntimeCredentials(platform.credentials) }
+  return { ...platform, ...await testWorkspace(platform.db), dir, runtime: new RuntimeCredentials(platform.credentials) }
 }
 
 test('one database plugin maps arbitrary names to Agent credentials and enforces readonly', async t => {
-  const { db, credentials, runtime } = await fixture(t)
-  const { id } = await createAgent(db, 'orders')
+  const { db, credentials, runtime, workspaceId } = await fixture(t)
+  const { id } = await createAgent(db, workspaceId, 'orders')
   const orders = postgres.database()
   await setDatabase(credentials, id, 'sessions', orders)
   for (const name of ['orders', 'reports']) await setDatabase(credentials, id, name, orders, true)
@@ -61,9 +61,9 @@ test('one database plugin maps arbitrary names to Agent credentials and enforces
 })
 
 test('independent Agent keys and serialized plugin changes across clients', async t => {
-  const { db, credentials, runtime } = await fixture(t)
-  const a = await createAgent(db, 'a')
-  const b = await createAgent(db, 'b')
+  const { db, credentials, runtime, workspaceId } = await fixture(t)
+  const a = await createAgent(db, workspaceId, 'a')
+  const b = await createAgent(db, workspaceId, 'b')
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
   new PlatformCredentials(ctx, runtime.forAgent(a.id))
@@ -94,11 +94,11 @@ test('independent Agent keys and serialized plugin changes across clients', asyn
 })
 
 test('database keys round-trip, activation needs a session database and business settings are independent', async t => {
-  const { dir, db, credentials } = await fixture(t)
+  const { dir, db, credentials, workspaceId } = await fixture(t)
   for (const slot of ['order_items', 'order-uitems', 'order-_--_u', 'a' + '_'.repeat(63)]) {
     assert.equal(databaseSlot(databaseKey(slot)), slot)
   }
-  const { id } = await createAgent(db, 'orders')
+  const { id } = await createAgent(db, workspaceId, 'orders')
   const versions = new VersionService(db, dir, runtimeDriver())
   const slot = 'order_items'
   await db.transaction(m => m.getRepository(VersionEntity).insert({ id: 'v', agent_id: id, status: 'ready',

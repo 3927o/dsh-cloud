@@ -1,14 +1,13 @@
 import { useEffect, useState, type MouseEventHandler } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Activity, ArrowLeftRight, CircleAlert, CircleCheck, LoaderCircle, MessagesSquare, Pencil, Plus, Trash2 } from 'lucide-react'
-import { useAdmin, useApi, type Database, type Probe, type SessionDatabase } from '../api'
+import { usePlatform, platform, useWorkspace, type Database, type Probe, type SessionDatabase } from '../api'
 import { Editor, Feedback, IconButton, Meta, date, field } from '../ui'
 
 function useProbe() {
-  const api = useApi()
   return useMutation({
     mutationFn: async ({ path, body }: { path: string; body?: unknown }) => {
-      const result = await api.admin<Probe>(path + '/test', 'POST', body)
+      const result = await platform<Probe>(path + '/test', 'POST', body)
       if (!result.ok) throw new Error(result.error || '连接失败，请检查地址和凭据。')
       return result.latencyMs + ' ms'
     },
@@ -68,17 +67,18 @@ function ConnectionStats({ db, probe }: { db: Database | SessionDatabase; probe:
 
 export function SessionDatabasePanel({ path, onChange }: { path: string; onChange: () => void }) {
   const cache = useQueryClient()
-  const { data, error, isPending } = useAdmin<SessionDatabase | { configured: false }>(path)
+  const { data, error, isPending } = usePlatform<SessionDatabase | { configured: false }>(path)
   const db = data?.configured ? data : undefined
   const [editing, setEditing] = useState(false)
+  const { canEdit } = useWorkspace()
   const [changed, setChanged] = useState(false)
   const probe = useProbe()
   return <section className="panel">
     <div className="panel-header">
       <h2 className="panel-title"><MessagesSquare size={17} />会话存储</h2>
-      <button className="btn btn-sm btn-secondary" disabled={!data} onClick={() => setEditing(true)}>
+      {canEdit && <button className="btn btn-sm btn-secondary" disabled={!data} onClick={() => setEditing(true)}>
         {db ? <><ArrowLeftRight />更换会话库</> : <><Plus />配置会话库</>}
-      </button>
+      </button>}
     </div>
     {error || isPending ? <Feedback error={error} /> : !db ?
       <div className="inline-note">未配置会话库。激活版本前，请先添加可读写的 PostgreSQL 或 MySQL 数据库。</div> : <>
@@ -90,7 +90,7 @@ export function SessionDatabasePanel({ path, onChange }: { path: string; onChang
           </div>
           <span className="muted mono">{db.target}</span>
         </div>
-        <div className="icon-actions"><ProbeButton probe={probe} onClick={() => probe.mutate({ path })} /></div>
+        {canEdit && <div className="icon-actions"><ProbeButton probe={probe} onClick={() => probe.mutate({ path })} /></div>}
       </div>
       <ConnectionStats db={db} probe={probe} />
     </>}
@@ -106,7 +106,6 @@ export function SessionDatabasePanel({ path, onChange }: { path: string; onChang
 function SessionDatabaseEditor({ path, current, close, saved }: {
   path: string; current?: SessionDatabase; close: () => void; saved: () => Promise<void>
 }) {
-  const api = useApi()
   const probe = useProbe()
   const [type, setType] = useState(current?.type ?? 'postgres')
   const [url, setUrl] = useState('')
@@ -115,7 +114,7 @@ function SessionDatabaseEditor({ path, current, close, saved }: {
     return { config: { type, url: url.trim(), poolSize: Number(form.get('pool')) } }
   }
   return <Editor title={current ? '更换会话库' : '配置会话库'} submit={current ? '确认切换' : '保存配置'} onClose={close} save={async form => {
-    await api.admin(path, 'PUT', body(form))
+    await platform(path, 'PUT', body(form))
     await saved()
   }}>
     {current && <Meta label="当前会话库">{engines[current.type]} · {current.target}</Meta>}
@@ -147,6 +146,7 @@ function SessionDatabaseEditor({ path, current, close, saved }: {
 }
 
 export function DatabaseRow({ db, path, edit, remove }: { db: Database; path: string; edit: () => void; remove: () => void }) {
+  const { canEdit } = useWorkspace()
   const probe = useProbe()
   return <>
     <div className="slot-row-head">
@@ -156,18 +156,17 @@ export function DatabaseRow({ db, path, edit, remove }: { db: Database; path: st
         </div>
         <span className="muted mono">{db.target}</span>
       </div>
-      <div className="icon-actions">
+      {canEdit && <div className="icon-actions">
         <ProbeButton probe={probe} onClick={() => probe.mutate({ path })} />
         <IconButton className="is-bordered" label="编辑连接" onClick={edit}><Pencil /></IconButton>
         <IconButton className="is-bordered is-danger" label="删除业务库" onClick={remove}><Trash2 /></IconButton>
-      </div>
+      </div>}
     </div>
     <ConnectionStats db={db} probe={probe} />
   </>
 }
 
 export function DatabaseEditor({ root, current, close }: { root: string; current?: Database; close: () => void }) {
-  const api = useApi()
   const cache = useQueryClient()
   const probe = useProbe()
   const [type, setType] = useState(current?.type ?? 'postgres')
@@ -186,7 +185,7 @@ export function DatabaseEditor({ root, current, close }: { root: string; current
 
   return <Editor title={current ? '编辑连接' : '添加数据库'} onClose={close} save={async form => {
     const { path, method, body } = binding(form)
-    await api.admin(path, method, body)
+    await platform(path, method, body)
     await cache.invalidateQueries()
   }}>
     <label className="field">数据库名称<input className="input mono" name="slot" required pattern={'[a-z][a-z0-9_\\-]{0,63}'}

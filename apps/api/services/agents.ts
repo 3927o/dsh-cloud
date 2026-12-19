@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { AgentEntity, AgentSessionEntity, requireAgent } from '@dsh-cloud/platform-database'
 import type { DatabaseAccess } from '@dsh-cloud/database-client'
 
-export async function createAgent(db: DatabaseAccess, name: string, description: string | null = null) {
-  const agent = { id: randomUUID(), name, description, active_version_id: null, created_at: Date.now() }
+export async function createAgent(db: DatabaseAccess, workspaceId: string, name: string, description: string | null = null) {
+  const agent = { id: randomUUID(), workspace_id: workspaceId, name, description, active_version_id: null, created_at: Date.now() }
   await db.transaction(m => m.getRepository(AgentEntity).insert(agent))
   return agent
 }

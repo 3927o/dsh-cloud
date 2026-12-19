@@ -1,17 +1,21 @@
-import { IsNull } from 'typeorm'
+import { In, IsNull } from 'typeorm'
 import { sessionDatabaseOwners, requireAgent, workerVersions, AgentEntity, ApiKeyEntity, CredentialEntity, RunEntity, VersionEntity } from '@dsh-cloud/platform-database'
 import type { DatabaseAccess } from '@dsh-cloud/database-client'
 
-export function listAgents(db: DatabaseAccess, id?: string) {
+export function listAgents(db: DatabaseAccess, workspaceId: string, id?: string) {
   return db.read(async m => {
-    const agents = id ? [await requireAgent(m, id)] : await m.getRepository(AgentEntity).find({ order: { created_at: 'DESC' } })
-    const filter = id ? { agent_id: id } : {}
-    const versions = await workerVersions(m, id)
-    const configured = await sessionDatabaseOwners(m, id)
+    const agents = await m.getRepository(AgentEntity).find({
+      where: { workspace_id: workspaceId, ...(id && { id }) }, order: { created_at: 'DESC' },
+    })
+    if (!agents.length) return []
+    const ids = agents.map(a => a.id)
+    const filter = { agent_id: In(ids) }
+    const versions = await workerVersions(m, ids)
+    const configured = await sessionDatabaseOwners(m, ids)
     async function counts(entity: typeof VersionEntity | typeof ApiKeyEntity | typeof CredentialEntity) {
       const owner = entity === CredentialEntity ? 'owner_id' : 'agent_id'
       const query = m.createQueryBuilder(entity.options.name, 'r').select(`r.${owner}`, 'agent').addSelect('COUNT(*)', 'n')
-      if (id) query.andWhere({ [owner]: id })
+      query.andWhere({ [owner]: In(ids) })
       if (entity === ApiKeyEntity) query.andWhere({ revoked_at: IsNull() })
       if (entity === CredentialEntity) query.andWhere({ kind: 'secret' })
       const rows = await query.groupBy(`r.${owner}`).getRawMany()

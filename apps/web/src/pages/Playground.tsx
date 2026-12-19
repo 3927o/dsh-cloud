@@ -1,12 +1,11 @@
 import { lazy, memo, Suspense, useEffect, useRef, useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router'
-import { Activity, ArrowDown, ArrowUp, ChevronRight, KeyRound, Layers, MessageSquare, MessageSquarePlus, SlidersHorizontal, Square } from 'lucide-react'
+import { Activity, ArrowDown, ArrowUp, ChevronRight, Layers, MessageSquare, MessageSquarePlus, SlidersHorizontal, Square } from 'lucide-react'
 import { isTerminalRun, type AgentModels } from '@dsh-cloud/contracts'
 import { ModelSelect } from './Models'
-import { useAdmin, useApi, useKeys, type Agent } from '../api'
+import { usePlatform, useWorkspace, type Agent } from '../api'
 import { useConversation, type Frame, type Turn } from '../useConversation'
-import { CopyButton, EmptyState, Feedback, IconButton, PageHeader, short } from '../ui'
+import { CopyButton, EmptyState, IconButton, PageHeader, short } from '../ui'
 import './playground.css'
 
 const MessageMarkdown = lazy(() => import('./MessageMarkdown'))
@@ -19,7 +18,8 @@ export function Playground({ agent, visible }: { agent: Agent; visible: boolean 
 
 function Conversation({ agent, visible, reset }: { agent: Agent; visible: boolean; reset: () => void }) {
   // 切到配置页时保留当前会话。切换 Agent 时，工作区的 key 会卸载旧会话和订阅。
-  const chat = useConversation()
+  const chat = useConversation(agent.id)
+  const workspace = useWorkspace()
   if (!visible) return null
   return <div className="page-container playground-page">
     <PageHeader title="Playground" subtitle={agent.name + ' 的对话调试与实时事件'}>
@@ -28,27 +28,12 @@ function Conversation({ agent, visible, reset }: { agent: Agent; visible: boolea
       </button>}
     </PageHeader>
     {!agent.activeVersionId ? <EmptyState icon={Layers} title="还没有激活的版本" hint="上传 Profile、配置会话库并激活预检通过的版本后，即可开始调试。">
-      <Link className="btn btn-primary" to={'/versions/' + agent.id}>前往版本管理</Link></EmptyState>
+      <Link className="btn btn-primary" to={'/' + workspace.id + '/versions/' + agent.id}>前往版本管理</Link></EmptyState>
       : <Session agent={agent} chat={chat} />}
   </div>
 }
 
 function Session({ agent, chat }: { agent: Agent; chat: Chat }) {
-  const api = useApi()
-  const cache = useQueryClient()
-  const keys = useKeys(agent.id)
-  const issue = useMutation({
-    mutationFn: () => api.admin(`/agents/${agent.id}/api-keys`, 'POST', { name: 'playground-debug' }),
-    onSuccess: () => cache.invalidateQueries(),
-  })
-  if (keys.error || keys.isPending) return <Feedback error={keys.error} />
-  const key = keys.data[0]?.key
-  if (!key) return <EmptyState icon={KeyRound} title="需要可用的 API Key"
-    hint="调试将通过 /v1 调用当前 Agent。生成的密钥可以在运行配置中查看或吊销。">
-    <button className="btn btn-primary" disabled={issue.isPending} onClick={() => issue.mutate()}>
-      {issue.isPending ? '正在生成…' : '生成调试密钥'}</button>
-    {issue.error && <div role="alert" className="error">{issue.error.message}</div>}
-  </EmptyState>
   return <>
     <section className="panel chat-pane" aria-label="对话">
       <div className="pane-topbar">
@@ -58,12 +43,12 @@ function Session({ agent, chat }: { agent: Agent; chat: Chat }) {
           <span className="code-chip" title={agent.activeVersionId ?? ''}>版本 {short(agent.activeVersionId)}</span>
         </div>
         {chat.busy && <IconButton label="停止当前运行" className="is-bordered is-danger"
-          disabled={chat.submitting || chat.stopping} onClick={() => chat.cancel(key)}><Square /></IconButton>}
+          disabled={chat.submitting || chat.stopping} onClick={() => chat.cancel()}><Square /></IconButton>}
       </div>
       <Messages turns={chat.turns} />
-      <Composer agent={agent} chat={chat} send={() => chat.send(key)} />
+      <Composer agent={agent} chat={chat} send={() => chat.send()} />
     </section>
-    <Inspector key={chat.last?.id} frames={chat.frames} last={chat.last} resume={chat.disconnected ? () => chat.resume(key) : undefined} />
+    <Inspector key={chat.last?.id} frames={chat.frames} last={chat.last} resume={chat.disconnected ? () => chat.resume() : undefined} />
   </>
 }
 
@@ -129,7 +114,7 @@ const Message = memo(function Message({ turn }: { turn: Turn }) {
 })
 
 function Composer({ agent, chat, send }: { agent: Agent; chat: Chat; send: () => void }) {
-  const { data, error } = useAdmin<AgentModels>('/agents/' + agent.id + '/models')
+  const { data, error } = usePlatform<AgentModels>('/agents/' + agent.id + '/models')
   const initial = data?.defaultModel
   const empty = chat.turns.some(turn => turn.model) ? '沿用会话选择' : initial ? '默认 · ' + initial.provider + ' / ' + initial.model : '请选择模型'
   const [expanded, expand] = useState(false)

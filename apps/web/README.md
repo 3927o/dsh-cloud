@@ -2,28 +2,32 @@
 
 ## 启动
 
-使用 Node.js 24 或更高版本。按[平台部署说明](../../README.md)准备 pnpm、平台库、Redis、主密钥和管理密钥。以下命令都在仓库根目录执行。
+使用 Node.js 24 或更高版本。按[平台部署说明](../../README.md)准备 pnpm、平台库、Redis、主密钥。以下命令都在仓库根目录执行。
 
 1. 首次安装执行 `npm ci`，再执行 `npm run build` 构建基础包和控制台。
 2. 在两个终端分别运行 `npm run start:api` 和 `npm run start:worker`。首版只启动一个 Worker，由它为各版本启动 AgentRuntime。仅在可信内部团队或单租户环境使用 `process` 载体。
-3. 打开 [API 托管的控制台](http://127.0.0.1:3000/console/)，地址默认指向当前站点。填入 `PLATFORM_ADMIN_KEY` 连接。管理密钥仅保存在页面内存中，重载后需重新填写。远程连接请使用可信的 HTTPS 服务。
+3. 打开 [API 托管的控制台](http://127.0.0.1:3000/console/)，注册或登录。注册时自动创建工作空间，登录态有效期为 7 天，刷新页面后仍保持登录。HTTPS 反代请保留 Host 并启用 `COOKIE_SECURE=true`。
 
 ## 前端开发
 
-保持 API 运行，另开终端执行 `npm run dev:web`，默认打开 [Vite 开发地址](http://localhost:5173/console/)。登录时保留页面默认地址，Vite 将 `/admin` 和 `/v1` 转发到 `http://127.0.0.1:3000`。后端使用其他端口时，在启动 Vite 前设置环境变量，例如 PowerShell 下执行 `$env:DSH_API_URL='http://127.0.0.1:3100'`。
+保持 API 运行，另开终端执行 `npm run dev:web`，默认打开 [Vite 开发地址](http://localhost:5173/console/)。Vite 保留浏览器的 Host 和 Origin，将 `/platform` 转发到 `http://127.0.0.1:3000`。后端使用其他端口时，在启动 Vite 前设置环境变量，例如 PowerShell 下执行 `$env:DSH_API_URL='http://127.0.0.1:3100'`。
 
-仅更新前端时执行 `npm run build:web`，它会检查 TypeScript 并生成 `apps/web/dist/`。API 直接托管该目录。独立部署时把目录内容挂到 `/console/`，登录时指定 API 地址，并在 API 的 `CORS_ORIGINS` 中允许前端来源。
+仅更新前端时执行 `npm run build:web`，它会检查 TypeScript 并生成 `apps/web/dist/`。API 直接托管该目录。独立部署时把目录内容挂到 `/console/`，将同源的 `/platform/` 请求反代到 API。
 
-- `src/main.tsx` 管理连接和 React Router 路由，`src/pages/` 按功能划分页面，`src/ui.tsx` 提供共用控件。
-- `src/api.ts` 封装请求、TanStack Query 查询和 SSE 解析。`src/useConversation.ts` 管理会话、消息及事件流。同一 Agent 下切换页面保留对话，切换 Agent、重新连接或重载页面会清空本地对话视图。
+- `src/main.tsx` 管理登录、工作空间和 React Router 路由，`src/pages/` 按功能划分页面，`src/ui.tsx` 提供共用控件。
+- `src/api.ts` 封装请求、TanStack Query 查询和 SSE 解析。`src/useConversation.ts` 管理会话、消息及事件流。同一 Agent 下切换页面保留对话，切换 Agent、切换空间、退出或重载页面会清空本地对话视图。
 - `tokens.css` 定义颜色、字体和间距，`styles.css` 管理共用控件，`src/console.css` 管理导航与工作区布局，各页样式位于 `src/pages/`。字体使用系统字体，图标和插图随前端构建发布。
+
+## 协作
+
+左上角可切换、新建或重命名工作空间，右上角可接受和拒绝邀请、修改密码或退出登录。改密会退出其他登录会话。所有者在「成员」按用户名邀请、撤销邀请和调整角色。每个人都可主动退出，空间需保留至少一位所有者。成员可管理 Agent 和调用密钥，访客只能查看配置和调试对话。
 
 ## 从上传到对话
 
 1. 在 Agents 新建 Agent。名称可以修改，系统生成的 ID 可在编辑窗口查看和复制。列表支持按名称、说明、ID 和当前版本搜索。未激活筛选也包含未上传版本的 Agent。
 2. 上传根目录含 `package.json` 和 `pnpm-lock.yaml` 的 Profile 压缩包，最大 64 MiB。等待安装和启动预检结束。构建失败可查看该版本的报告和日志。
 3. 在「运行配置 → 模型」添加连接，手动录入或从内置目录勾选模型，保存后可设置默认模型。在「运行配置 → 数据库」配置会话库，按需添加业务数据库和凭据。配置会话库后才能激活预检通过的版本，选择历史就绪版本激活即可回滚。
-4. 在 Playground 发送消息。页面自动选取最新未吊销的 Agent Key，通过 `/v1` 创建会话并订阅 SSE。没有可用密钥时可点击生成调试密钥，它是普通 Agent Key，可在配置中吊销。
+4. 在 Playground 发送消息。页面直接用当前登录态创建会话、提交 Run 和订阅 SSE，不读取或生成 Agent API Key。
 5. 每条消息默认生成新的 requestId。手动重用相同 ID 时，同会话内的输入、context 和显式模型选择必须与原请求一致。点击事件可固定查看该条的 Payload，点击「跟随最新」恢复自动跟随。断线时在事件流中点击「继续接收」，停止运行后以服务端终态为准。
 
 Playground 的模型按连接分组。首次发送可用默认模型，之后省略会沿用会话选择。切换成功后业务 API 续聊也会沿用。回复旁显示实际请求的模型。若原模型已删除，请重新选择。

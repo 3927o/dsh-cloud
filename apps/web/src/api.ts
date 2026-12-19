@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import type { RunAccepted, RunEvent, RunRequest, RunStatus } from '@dsh-cloud/contracts'
+import { QueryClient, useQuery } from '@tanstack/react-query'
+import type { RunAccepted, RunEvent, RunRequest, RunStatus, User, Workspace } from '@dsh-cloud/contracts'
 
 export interface SystemInfo {
   nodeVersion: string
@@ -68,69 +68,87 @@ export interface SessionDatabase {
 }
 export interface Probe { ok: boolean; latencyMs: number; error?: string }
 
-export function createClient(base: string, adminKey: string) {
-  async function request(key: string, path: string, method: string, body?: unknown, signal?: AbortSignal) {
-    const headers = new Headers({ Authorization: 'Bearer ' + key })
-    if (body !== undefined && !(body instanceof FormData)) headers.set('Content-Type', 'application/json')
-    const res = await fetch(base + path, {
-      method, headers, signal, body: body instanceof FormData ? body : JSON.stringify(body),
-    })
-    if (!res.ok) {
-      const data = res.headers.get('content-type')?.includes('application/json') ? await res.json() : null
-      throw new Error(data?.message || `请求失败（HTTP ${res.status}）`)
-    }
-    return res
-  }
-
-  async function admin<T = void>(path: string, method = 'GET', body?: unknown): Promise<T> {
-    const res = await request(adminKey, '/admin' + path, method, body)
-    return res.status === 204 ? undefined as T : res.json()
-  }
-
-  // 调试请求与业务调用共享 /v1 协议，始终使用当前 Agent 的密钥。
-  function runtime(key: string, signal: AbortSignal) {
-    async function post<T>(path: string, body?: unknown): Promise<T> {
-      return (await request(key, '/v1' + path, 'POST', body, signal)).json()
-    }
-    async function* events(id: string, after: number): AsyncGenerator<RunEvent> {
-      const res = await request(key, `/v1/runs/${id}/events?after=${after}`, 'GET', undefined, signal)
-      let buffer = ''
-      for await (const chunk of res.body!.pipeThrough(new TextDecoderStream())) {
-        // 同一帧可能跨多个网络分块，心跳注释没有 data 行。
-        const frames = (buffer + chunk).split(/\r?\n\r?\n/)
-        buffer = frames.pop()!
-        for (const frame of frames) {
-          const line = frame.split('\n').find(s => s.startsWith('data:'))
-          if (line) yield JSON.parse(line.slice(5))
-        }
-      }
-    }
-    return {
-      createSession: () => post<{ sessionId: string }>('/sessions'),
-      submit: (session: string, body: RunRequest) => post<RunAccepted>(`/sessions/${session}/runs`, body),
-      cancel: (id: string) => post<{ status: RunStatus }>(`/runs/${id}/cancel`),
-      events,
-    }
-  }
-
-  return { admin, runtime, base }
+export const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+export const WorkspaceContext = createContext<Workspace>(null!)
+export function useWorkspace() {
+  const workspace = useContext(WorkspaceContext)
+  return { ...workspace, path: '/workspaces/' + workspace.id, canEdit: workspace.role !== 'viewer', owner: workspace.role === 'owner' }
 }
 
-export type Client = ReturnType<typeof createClient>
-export const ApiContext = createContext<Client | null>(null)
-export const useApi = () => useContext(ApiContext)!
+export function setUser(user: User | null) {
+  cache.setQueryData(['/auth/me'], user)
+}
 
-export function useAdmin<T>(path: string) {
-  const api = useApi()
-  return useQuery({ queryKey: [path], queryFn: () => api.admin<T>(path) })
+async function request(path: string, method: string, body?: unknown, signal?: AbortSignal) {
+  const headers = new Headers()
+  if (body !== undefined && !(body instanceof FormData)) headers.set('Content-Type', 'application/json')
+  const res = await fetch('/platform' + path, {
+    method, headers, signal, body: body instanceof FormData ? body : JSON.stringify(body),
+  })
+  if (!res.ok) {
+    if (res.status === 401 && path !== '/auth/login' && path !== '/auth/me') setUser(null)
+    const data = res.headers.get('content-type')?.includes('application/json') ? await res.json() : null
+    throw new RequestError(res.status, data?.message || `请求失败（HTTP ${res.status}）`)
+  }
+  return res
+}
+
+class RequestError extends Error {
+  status: number
+  constructor(status: number, message: string) { super(message); this.status = status }
+}
+
+export async function platform<T = void>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  const res = await request(path, method, body)
+  return res.status === 204 ? undefined as T : res.json()
+}
+
+export function useUser() {
+  return useQuery({ queryKey: ['/auth/me'], queryFn: async () => {
+    try { return await platform<User>('/auth/me') }
+    catch (error) {
+      if (error instanceof RequestError && error.status === 401) return null
+      throw error
+    }
+  } })
+}
+
+export function playground(agentId: string, signal: AbortSignal) {
+  const root = '/agents/' + agentId + '/playground'
+  async function post<T>(path: string, body?: unknown): Promise<T> {
+    return (await request(root + path, 'POST', body, signal)).json()
+  }
+  async function* events(id: string, after: number): AsyncGenerator<RunEvent> {
+    const res = await request(`${root}/runs/${id}/events?after=${after}`, 'GET', undefined, signal)
+    let buffer = ''
+    for await (const chunk of res.body!.pipeThrough(new TextDecoderStream())) {
+      // 同一帧可能跨多个网络分块，心跳注释没有 data 行。
+      const frames = (buffer + chunk).split(/\r?\n\r?\n/)
+      buffer = frames.pop()!
+      for (const frame of frames) {
+        const line = frame.split('\n').find(s => s.startsWith('data:'))
+        if (line) yield JSON.parse(line.slice(5))
+      }
+    }
+  }
+  return {
+    createSession: () => post<{ sessionId: string }>('/sessions'),
+    submit: (session: string, body: RunRequest) => post<RunAccepted>(`/sessions/${session}/runs`, body),
+    cancel: (id: string) => post<{ status: RunStatus }>(`/runs/${id}/cancel`),
+    events,
+  }
+}
+
+export function usePlatform<T>(path: string, enabled = true) {
+  return useQuery({ queryKey: [path], queryFn: () => platform<T>(path), enabled })
 }
 
 export function useKeys(id: string) {
-  const api = useApi()
+  const { canEdit } = useWorkspace()
   const path = `/agents/${id}/api-keys`
   return useQuery({
     queryKey: [path],
-    queryFn: async () => (await api.admin<(ApiKey | { revokedAt: number })[]>(path)).filter((k): k is ApiKey => k.revokedAt === null),
-    gcTime: 0,
+    queryFn: async () => (await platform<(ApiKey | { revokedAt: number })[]>(path)).filter((k): k is ApiKey => k.revokedAt === null),
+    gcTime: 0, enabled: canEdit,
   })
 }

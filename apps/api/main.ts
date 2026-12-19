@@ -34,7 +34,7 @@ const close = () => closing ??= (async () => {
 })()
 try {
   server = await createServer({ ...database, apiKeys: new ApiKeyService(db, secrets), runs: new RunService(db, id => cancel.publish(id)),
-    versions: new VersionService(db, platform.artifactsDir, driver), adminKey: platform.adminKey,
+    versions: new VersionService(db, platform.artifactsDir, driver), cookieSecure: process.env.COOKIE_SECURE === 'true',
     corsOrigins: (process.env.CORS_ORIGINS ?? '').split(',').filter(Boolean) })
   server.addHook('onClose', close)
   dispatcher.start()

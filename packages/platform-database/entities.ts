@@ -1,6 +1,7 @@
 import { EntitySchema, type EntitySchemaColumnOptions } from 'typeorm'
 import type { DatabaseConfig } from '@dsh-cloud/database-client'
 import type { ModelSelection, RunStatus } from '@dsh-cloud/contracts'
+import { workspaceEntities } from './workspace-entities.ts'
 import { agentEntities } from './platform-entities.ts'
 
 const id: EntitySchemaColumnOptions = { type: 'varchar', length: 64, primary: true }
@@ -49,7 +50,7 @@ export const OutboxEntity = new EntitySchema<OutboxRow>({ name: 'Outbox', tableN
   foreignKeys: [{ target: 'Run', columnNames: ['run_id'], referencedColumnNames: ['id'] }] })
 
 export function platformEntities(config: DatabaseConfig): EntitySchema[] {
-  return [...agentEntities, RunEntity, RunEventEntity, OutboxEntity].map(entity => new EntitySchema({ ...entity.options, columns: Object.fromEntries(Object.entries(entity.options.columns).map(([name, column]) => [name,
+  return [...workspaceEntities, ...agentEntities, RunEntity, RunEventEntity, OutboxEntity].map(entity => new EntitySchema({ ...entity.options, columns: Object.fromEntries(Object.entries(entity.options.columns).map(([name, column]) => [name,
     config.type === 'mysql' && column?.type === 'text' ? { ...column, type: 'longtext' } : column,
   ])) }))
 }

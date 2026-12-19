@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { after, test, type TestContext } from 'node:test'
-import { startTestPostgres } from './smoke.ts'
+import { startTestPostgres, testWorkspace } from './smoke.ts'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { SessionAlreadyOwnedError, SessionPersistenceNotFoundError } from '@deepseek-ai/dsh-session-persistence'
 import { openPlatformDatabase } from '@dsh-cloud/platform-database'
@@ -22,6 +22,7 @@ after(postgres.close)
 async function fixture(t: TestContext) {
   const platform = await openPlatformDatabase(postgres.database(), new SecretBox(randomBytes(32).toString('base64')))
   const { db, credentials } = platform
+  const { workspaceId } = await testWorkspace(db)
   const history = sessionHistory(credentials)
   const access = new RuntimeCredentials(credentials)
   const echo = await startEchoServer()
@@ -33,7 +34,7 @@ async function fixture(t: TestContext) {
     await db.close()
   })
   async function worker(name: string) {
-    const { id } = await createAgent(db, name)
+    const { id } = await createAgent(db, workspaceId, name)
     const config = postgres.database()
     await setSessionDatabase(credentials, id, { config })
     const sessions = await platformDrivers.open(config)

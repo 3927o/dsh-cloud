@@ -19,3 +19,4 @@ export interface RunSnapshot {
   startedAt: number | null; finishedAt: number | null
 }
 export * from './models.ts'
+export * from './workspaces.ts'

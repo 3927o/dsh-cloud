@@ -126,3 +126,21 @@
   .topbar-right .icon-btn, .dropdown-item { min-height: 44px; }
   .topbar-right .icon-btn { width: 44px; }
 }
+.menu-divider { border-top: 1px solid var(--border-subtle); margin: 5px; }
+.account-menu { width: min(236px, calc(100vw - 24px)); overflow-wrap: anywhere; }
+.inbox { position: relative; }
+.inbox span { position: absolute; top: 0; right: -3px; background: var(--primary); color: white; padding: 0 5px; border-radius: 12px; font-size: 11px; }
+.invitation { display: grid; gap: 8px; padding: 12px; overflow-wrap: anywhere; border-top: 1px solid var(--border-subtle); }
+.dropdown-item .mono { white-space: nowrap; }
+.agent-switcher-btn { max-width: min(24vw, 300px); }
+@media (max-width: 760px) {
+  .sidebar nav { display: flex; overflow-x: auto; }
+  .sidebar nav > div { flex: 1 0 70px; }
+  .topbar-left { gap: 1px; }
+  .agent-switcher-btn { max-width: 29vw; }
+}
+@media (max-width: 530px) {
+  .topbar-left .agent-avatar, .topbar-left .agent-switcher-btn > svg:first-child { display: none; }
+  .topbar-left .agent-switcher-btn { gap: 2px; font-size: 13px; }
+  .topbar-right .endpoint { padding-inline: 0; }
+}

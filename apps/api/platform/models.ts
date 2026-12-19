@@ -7,7 +7,7 @@ const provider = { type: 'string', pattern: providerPattern }
 const model = { type: 'string', maxLength: 256, pattern: '^\\S+$' }
 const name = { type: 'string', maxLength: 128, pattern: '\\S' }
 const tokens = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER }
-export const modelSelection = { type: 'object', additionalProperties: false, required: ['provider', 'model'], properties: { provider, model } }
+import { modelSelection } from '../schemas.ts'
 const params = { type: 'object', properties: { provider } }
 const body = { type: 'object', additionalProperties: false, required: ['name', 'protocol', 'baseURL', 'models'], properties: {
   name, protocol: { enum: protocols }, baseURL: { type: 'string', pattern: '^https?://' },
@@ -19,24 +19,24 @@ const body = { type: 'object', additionalProperties: false, required: ['name', '
   } } },
 } }
 
-type ProviderParams = { id: string; provider: string }
+type ProviderParams = { agentId: string; provider: string }
 export function modelRoutes(server: FastifyInstance, credentials: CredentialRepository) {
   server.get('/models/catalog', async () => modelCatalog())
-  server.get<{ Params: { id: string } }>('/agents/:id/models', request => listModels(credentials, request.params.id))
-  server.put<{ Params: ProviderParams; Body: ProviderUpdate }>('/agents/:id/models/providers/:provider', {
+  server.get<{ Params: { agentId: string } }>('/agents/:agentId/models', request => listModels(credentials, request.params.agentId))
+  server.put<{ Params: ProviderParams; Body: ProviderUpdate }>('/agents/:agentId/models/providers/:provider', {
     schema: { params, body },
   }, async (request, reply) => {
-    await setProvider(credentials, request.params.id, request.params.provider, request.body)
+    await setProvider(credentials, request.params.agentId, request.params.provider, request.body)
     return reply.code(204).send()
   })
-  server.delete<{ Params: ProviderParams }>('/agents/:id/models/providers/:provider', { schema: { params } }, async (request, reply) => {
-    await setProvider(credentials, request.params.id, request.params.provider)
+  server.delete<{ Params: ProviderParams }>('/agents/:agentId/models/providers/:provider', { schema: { params } }, async (request, reply) => {
+    await setProvider(credentials, request.params.agentId, request.params.provider)
     return reply.code(204).send()
   })
-  server.put<{ Params: { id: string }; Body: { model: ModelSelection | null } }>('/agents/:id/models/default', {
+  server.put<{ Params: { agentId: string }; Body: { model: ModelSelection | null } }>('/agents/:agentId/models/default', {
     schema: { body: { type: 'object', required: ['model'], additionalProperties: false, properties: { model: { ...modelSelection, nullable: true } } } },
   }, async (request, reply) => {
-    await setDefaultModel(credentials, request.params.id, request.body.model)
+    await setDefaultModel(credentials, request.params.agentId, request.body.model)
     return reply.code(204).send()
   })
 }

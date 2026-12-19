@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router'
 import { ChevronDown, ChevronUp, CircleCheck, CircleMinus, CircleX, History, PackageOpen, SquareTerminal, Upload } from 'lucide-react'
-import { useAdmin, useApi, type Agent, type SystemInfo, type Version, type VersionDetail } from '../api'
+import { usePlatform, platform, useWorkspace, type Agent, type SystemInfo, type Version, type VersionDetail } from '../api'
 import { CopyButton, Editor, EmptyState, Feedback, IconButton, Meta, PageHeader, Status, date, short, sessionDatabaseText, versionStatus, versionStatusText } from '../ui'
 import './versions.css'
 
@@ -10,19 +10,19 @@ export function Versions({ agent, system }: { agent: Agent; system: SystemInfo }
   const [selected, select] = useState<string>()
   const [uploading, setUploading] = useState(false)
   const path = `/agents/${agent.id}/versions`
-  const { data: versions, error } = useAdmin<Version[]>(path)
+  const { data: versions, error } = usePlatform<Version[]>(path)
   const active = versions?.find(v => v.isActive)
   const choice = versions?.find(v => v.id === selected) || active || versions?.[0]
-  const api = useApi()
+  const workspace = useWorkspace()
   const cache = useQueryClient()
   const maxMB = system.maxUploadBytes / 1048576
-  const uploadButton = <button className="btn btn-primary" onClick={() => setUploading(true)}><Upload />上传版本</button>
+  const uploadButton = workspace.canEdit && <button className="btn btn-primary" onClick={() => setUploading(true)}><Upload />上传版本</button>
 
   async function upload(body: FormData) {
     const file = body.get('file') as File
     if (!file.size) throw new Error('压缩包为空，请重新选择文件。')
     if (file.size > system.maxUploadBytes) throw new Error(`文件超过 ${maxMB} MiB`)
-    const version = await api.admin<VersionDetail>(path, 'POST', body)
+    const version = await platform<VersionDetail>(path, 'POST', body)
     await cache.invalidateQueries()
     cache.setQueryData([path + '/' + version.id], version)
     select(version.id)
@@ -53,7 +53,7 @@ export function Versions({ agent, system }: { agent: Agent; system: SystemInfo }
               <Status value="active" /><span className="muted">{date(active.createdAt)}</span>
             </> : '尚未激活版本'}</div>
           </div>
-          {active && <Link className="btn btn-secondary btn-sm" to={'/playground/' + agent.id}><SquareTerminal />调试当前版本</Link>}
+          {active && <Link className="btn btn-secondary btn-sm" to={'/' + workspace.id + '/playground/' + agent.id}><SquareTerminal />调试当前版本</Link>}
         </div>
         <div className="prod-meta-grid">
           <Meta label="SHA256"><span className="mono">{active?.archiveSha256?.slice(0, 14) || '—'}</span>
@@ -91,12 +91,12 @@ export function Versions({ agent, system }: { agent: Agent; system: SystemInfo }
 }
 
 function Inspection({ path, agentId }: { path: string; agentId: string }) {
-  const { data: version, error } = useAdmin<VersionDetail>(path)
+  const { data: version, error } = usePlatform<VersionDetail>(path)
   const [collapsed, setCollapsed] = useState(false)
-  const api = useApi()
+  const workspace = useWorkspace()
   const cache = useQueryClient()
   const activation = useMutation({
-    mutationFn: () => api.admin(path + '/activate', 'POST'),
+    mutationFn: () => platform(path + '/activate', 'POST'),
     onSuccess: () => cache.invalidateQueries(),
   })
   if (error || !version) return <Feedback error={error} />
@@ -110,14 +110,14 @@ function Inspection({ path, agentId }: { path: string; agentId: string }) {
           {checks.filter(c => c.status === 'passed').length}/{checks.length} 通过{report?.durationMs != null && ` · ${report.durationMs}ms`}
         </span> : <Status value={version.status} />}
       </h2>
-      {version.canActivate && <button className="btn btn-primary btn-sm" disabled={activation.isPending} onClick={() => activation.mutate()}>
+      {workspace.canEdit && version.canActivate && <button className="btn btn-primary btn-sm" disabled={activation.isPending} onClick={() => activation.mutate()}>
         {activation.isPending ? '正在激活…' : '激活此版本'}</button>}
     </div>
     <div className="audit-body">
       <div>{version.summary}<div className="row muted mono"><span>{version.id}</span><CopyButton label="复制版本 ID" text={version.id} /></div></div>
       {version.status === 'ready' && !version.isActive && !version.canActivate &&
         <div className="inline-note">激活此版本前，请先配置会话库。
-          <Link to={'/config/' + agentId}>前往配置</Link>
+          <Link to={'/' + workspace.id + '/config/' + agentId}>前往配置</Link>
         </div>}
       {activation.error && <div className="error" role="alert">{activation.error.message}</div>}
       {report?.error && <div className="error">{report.stage && <strong>{report.stage} · </strong>}{report.error}</div>}

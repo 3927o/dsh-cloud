@@ -15,7 +15,9 @@ import { runtimeDriver } from '@dsh-cloud/runtime-driver'
 import { RuntimeCredentials } from '../apps/agent-worker/credentials.ts'
 import { setSessionDatabase } from '../apps/api/services/session-database.ts'
 import { openPlatformDatabase, outboxStore, RunRepository, VersionEntity } from '@dsh-cloud/platform-database'
-import type { DatabaseConfig } from '@dsh-cloud/database-client'
+import { register } from '../apps/api/services/auth.ts'
+import { listWorkspaces } from '../apps/api/services/workspaces.ts'
+import type { DatabaseAccess, DatabaseConfig } from '@dsh-cloud/database-client'
 import { databaseRecord, SESSION_CREDENTIAL, SecretBox } from '@dsh-cloud/platform'
 import { BASE_VERSION } from '@dsh-cloud/platform/profiles'
 import { VersionService } from '../apps/api/services/versions.ts'
@@ -52,6 +54,12 @@ export function startTestPostgres() {
   } catch (error) { close(); throw error }
 }
 
+export async function testWorkspace(db: DatabaseAccess) {
+  const { user, token } = await register(db, { username: 'smoke', password: randomBytes(24).toString('hex') })
+  const [workspace] = await listWorkspaces(db, user.id)
+  return { workspaceId: workspace.id, token }
+}
+
 if (import.meta.main) {
   const postgres = startTestPostgres()
   try { await smoke(postgres) } finally { postgres.close() }
@@ -65,7 +73,8 @@ async function smoke(postgres: ReturnType<typeof startTestPostgres>) {
   const platform = await openPlatformDatabase(config, secrets)
   const { db, credentials } = platform
   const access = new RuntimeCredentials(credentials)
-  const agent = await createAgent(db, 'echo')
+  const { workspaceId, token } = await testWorkspace(db)
+  const agent = await createAgent(db, workspaceId, 'echo')
   const sessionDatabase = postgres.database()
   await setSessionDatabase(credentials, agent.id, { config: sessionDatabase })
   const echo = await startEchoServer()
@@ -84,7 +93,7 @@ async function smoke(postgres: ReturnType<typeof startTestPostgres>) {
   const headers = { authorization: `Bearer ${key}` }
   const runtime = new AgentRuntime({ profileDir, credentials: access.forAgent(agent.id) })
   const serverRuns = new RunService(db, async () => {})
-  const server = await createServer({ ...platform, apiKeys, versions, runs: serverRuns, adminKey: 'smoke-admin', logger: false })
+  const server = await createServer({ ...platform, apiKeys, versions, runs: serverRuns, logger: false })
   const failures: string[] = []
   const check = (ok: boolean, label: string) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${label}`); if (!ok) failures.push(label) }
 
@@ -130,8 +139,8 @@ async function smoke(postgres: ReturnType<typeof startTestPostgres>) {
       }
     }
     const address = await server.listen({ host: '127.0.0.1', port: 0 })
-    const response = await fetch(address + '/admin/agents', { method: 'POST',
-      headers: { authorization: 'Bearer smoke-admin', 'content-type': 'application/json' }, body: JSON.stringify({ name: 'other' }) })
+    const response = await fetch(address + `/platform/workspaces/${workspaceId}/agents`, { method: 'POST',
+      headers: { origin: address, cookie: 'dsh_session=' + token, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'other' }) })
     assert.equal(response.status, 200)
     const other = await response.json() as { id: string }
     assert.equal(await credentials.get(other.id, SESSION_CREDENTIAL), undefined)

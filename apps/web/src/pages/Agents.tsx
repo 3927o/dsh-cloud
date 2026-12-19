@@ -2,7 +2,7 @@ import { useState, useSyncExternalStore } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router'
 import { Boxes, Grid2X2, Layers, List, Pencil, Plus, Search, SearchX, SlidersHorizontal, SquareTerminal } from 'lucide-react'
-import { useApi, type Agent } from '../api'
+import { platform, useWorkspace, type Agent } from '../api'
 import { AgentAvatar, CopyButton, Editor, EmptyState, IconButton, Meta, PageHeader, Status, field, short, sessionDatabaseText } from '../ui'
 import './agents.css'
 
@@ -18,8 +18,9 @@ export function Agents({ agents, selected }: { agents: Agent[]; selected?: strin
   const compact = useSyncExternalStore(observeWidth, () => compactView.matches)
   const [grid, setGrid] = useState(false)
   const [editing, setEditing] = useState<Agent | 'new'>()
+  const workspace = useWorkspace()
+  const path = workspace.path + '/agents'
   const navigate = useNavigate()
-  const api = useApi()
   const cache = useQueryClient()
   const groups: Record<string, Agent[]> = {
     全部: agents, 已激活: agents.filter(a => a.activeVersionId), 未激活: agents.filter(a => !a.activeVersionId),
@@ -30,27 +31,27 @@ export function Agents({ agents, selected }: { agents: Agent[]; selected?: strin
     .some(v => v?.toLowerCase().includes(term)))
   const current = editing === 'new' ? undefined : editing
   const calls = agents.reduce((count, a) => count + a.runs24h, 0)
-  const create = <button className="btn btn-primary" onClick={() => setEditing('new')}><Plus />新建 Agent</button>
+  const create = workspace.canEdit && <button className="btn btn-primary" onClick={() => setEditing('new')}><Plus />新建 Agent</button>
 
   async function save(form: FormData) {
     const body = { name: field(form, 'name'), description: field(form, 'description') }
     if (!body.name) throw new Error('请输入 Agent 名称。')
-    if (current) await api.admin('/agents/' + current.id, 'PATCH', body)
+    if (current) await platform('/agents/' + current.id, 'PATCH', body)
     else {
-      const created = await api.admin<Agent>('/agents', 'POST', body)
-      await cache.invalidateQueries({ queryKey: ['/agents'] })
-      navigate('/versions/' + created.id)
+      const created = await platform<Agent>(path, 'POST', body)
+      await cache.invalidateQueries({ queryKey: [path] })
+      navigate('/' + workspace.id + '/versions/' + created.id)
       return
     }
-    await cache.invalidateQueries({ queryKey: ['/agents'] })
+    await cache.invalidateQueries({ queryKey: [path] })
   }
 
   function actions(a: Agent) {
     return <div className="icon-actions" role="group" aria-label={a.name + ' 的操作'} onClick={e => e.stopPropagation()}>
-      <IconButton label="编辑 Agent" onClick={() => setEditing(a)}><Pencil /></IconButton>
-      <IconButton label="查看版本" onClick={() => navigate('/versions/' + a.id)}><Layers /></IconButton>
-      <IconButton label="运行配置" onClick={() => navigate('/config/' + a.id)}><SlidersHorizontal /></IconButton>
-      <Link className="btn btn-sm btn-secondary" to={'/playground/' + a.id} title="打开 Playground"><SquareTerminal />调试</Link>
+      {workspace.canEdit && <IconButton label="编辑 Agent" onClick={() => setEditing(a)}><Pencil /></IconButton>}
+      <IconButton label="查看版本" onClick={() => navigate('/' + workspace.id + '/versions/' + a.id)}><Layers /></IconButton>
+      <IconButton label="运行配置" onClick={() => navigate('/' + workspace.id + '/config/' + a.id)}><SlidersHorizontal /></IconButton>
+      <Link className="btn btn-sm btn-secondary" to={'/' + workspace.id + '/playground/' + a.id} title="打开 Playground"><SquareTerminal />调试</Link>
     </div>
   }
   function identity(a: Agent) {
@@ -58,7 +59,7 @@ export function Agents({ agents, selected }: { agents: Agent[]; selected?: strin
       <AgentAvatar id={a.id} />
       <div className="agent-info">
         <div className="agent-name">
-          <Link className="truncate" title={a.name} to={'/versions/' + a.id} onClick={e => e.stopPropagation()}>{a.name}</Link>
+          <Link className="truncate" title={a.name} to={'/' + workspace.id + '/versions/' + a.id} onClick={e => e.stopPropagation()}>{a.name}</Link>
           {selected === a.id && <span className="current-agent">当前</span>}
         </div>
         <div className="truncate muted" title={a.description || a.id}>{a.description || short(a.id)}</div>
@@ -77,7 +78,7 @@ export function Agents({ agents, selected }: { agents: Agent[]; selected?: strin
       ? `共 ${agents.length} 个 Agent，近 24 小时调用 ${calls.toLocaleString()} 次` : '管理 Agent 的版本、配置和运行状态'}>
       {agents.length > 0 && create}
     </PageHeader>
-    {!agents.length ? <EmptyState icon={Boxes} title="创建第一个 Agent" hint="先为 Agent 命名，再上传 Profile 压缩包并查看预检结果。">
+    {!agents.length ? <EmptyState icon={Boxes} title="还没有 Agent" hint={workspace.canEdit ? "先为 Agent 命名，再上传 Profile 压缩包并查看预检结果。" : "空间成员创建 Agent 后会在这里显示。"}>
       {create}
     </EmptyState> : <>
       <div className="toolbar">
@@ -100,7 +101,7 @@ export function Agents({ agents, selected }: { agents: Agent[]; selected?: strin
       {!rows.length ? <EmptyState icon={SearchX} title="没有匹配的 Agent" hint="试试其他关键词或状态。">
         <button className="btn btn-secondary" onClick={() => { setSearch(''); setFilter('全部') }}>清除筛选</button>
       </EmptyState> : grid || compact ? <div className="agents-grid">
-        {rows.map(a => <article className="agent-card" key={a.id} onClick={() => navigate('/versions/' + a.id)}>
+        {rows.map(a => <article className="agent-card" key={a.id} onClick={() => navigate('/' + workspace.id + '/versions/' + a.id)}>
           <div className="agent-card-top">{identity(a)}<Status value={a.status} /></div>
           <div className="agent-card-meta">
             <Meta label="任务">{runs(a)}</Meta><Meta label="会话库">{sessionDatabaseText(a)}</Meta><Meta label="24h 调用">{a.runs24h.toLocaleString()}</Meta>
@@ -110,7 +111,7 @@ export function Agents({ agents, selected }: { agents: Agent[]; selected?: strin
       </div> : <div className="panel table-panel">
         <table className="agents-table">
           <thead><tr>{['Agent', '当前版本', '任务', '会话库', '24h 调用', '操作'].map(t => <th scope="col" key={t}>{t}</th>)}</tr></thead>
-          <tbody>{rows.map(a => <tr key={a.id} onClick={() => navigate('/versions/' + a.id)}>
+          <tbody>{rows.map(a => <tr key={a.id} onClick={() => navigate('/' + workspace.id + '/versions/' + a.id)}>
             <td>{identity(a)}</td><td><div className="row"><Status value={a.status} /><span className="mono muted" title={a.activeVersionId ?? ''}>{short(a.activeVersionId)}</span></div></td>
             <td>{runs(a)}</td><td>{sessionDatabaseText(a)}</td><td className="tnum">{a.runs24h.toLocaleString()}</td><td>{actions(a)}</td>
           </tr>)}</tbody>

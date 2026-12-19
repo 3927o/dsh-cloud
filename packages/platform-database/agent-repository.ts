@@ -4,7 +4,7 @@ import { AgentEntity, AgentSessionEntity } from './platform-entities.ts'
 
 export async function requireAgent(m: EntityManager, id: string) {
   const agent = await m.getRepository(AgentEntity).findOneBy({ id })
-  if (!agent) throw new PlatformError(404, 'Agent not found')
+  if (!agent) throw new PlatformError(404, '资源不存在。')
   return agent
 }
 

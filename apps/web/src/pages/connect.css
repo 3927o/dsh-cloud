@@ -40,8 +40,6 @@
 .connect-form .input { min-height: 46px; }
 .connect-form .btn-primary { min-height: 46px; margin-top: 7px; gap: 10px; font-size: 15px; }
 .connect-form .error { padding: 10px 12px; margin-bottom: -10px; }
-.key-privacy { color: var(--text-muted); font-size: 12.5px; display: flex; align-items: flex-start; gap: 7px; margin-top: 18px; }
-.key-privacy svg { margin-top: 2px; }
 @media (max-width: 880px) {
   .connect-art { padding: 28px 24px; }
   .connect-form { padding: 38px 32px; }

@@ -20,7 +20,7 @@
 - [二、用户使用手册](#二用户使用手册)
   - [A. 平台部署与运维](#a-平台部署与运维)
   - [B. 开发一个 Agent Profile（无需平台源码）](#b-开发一个-agent-profile无需平台源码)
-  - [C. 平台管理手册（Admin API）](#c-平台管理手册admin-api)
+  - [C. 平台管理手册（Platform API）](#c-平台管理手册platform-api)
   - [D. 业务调用手册（Runtime API 与 SSE）](#d-业务调用手册runtime-api-与-sse)
 
 ---
@@ -63,6 +63,7 @@ flowchart LR
 
 | 概念 | 说明 |
 |---|---|
+| **Workspace** | 工作空间，成员角色与 Agent 的归属边界。注册时自动创建，用户可加入多个空间。 |
 | **Agent** | 平台上的逻辑智能体实体，拥有独立 API Key、凭据空间、业务库绑定空间和当前激活版本指针。 |
 | **Profile** | 业务方开发的标准 Node/pnpm 目录，声明 `@dsh-cloud/profile-base`、`cordis.patch.yml` 和业务插件，打包为 `.tgz` 上传。 |
 | **Version** | 一次 Profile 上传对应的不可变构建产物，状态为 `building` / `ready` / `failed`；配置会话库后可以激活或回滚到 `ready` 版本。 |
@@ -74,7 +75,7 @@ flowchart LR
 ### 仓库结构
 
 - `apps/api` 提供 HTTP 和 SSE 接口。`services` 负责 Agent、版本、凭据、数据库绑定、运行及控制台业务。
-- `apps/web` 提供 React + TypeScript 控制台，用于管理 Agent、版本和配置，以及通过 Agent Key 运行 Playground。
+- `apps/web` 提供 React + TypeScript 控制台，用于管理 Agent、版本和配置，以及使用登录态运行 Playground。
 - `apps/agent-worker` 负责版本编排、队列消费、WebSocket 通道、凭据鉴权和 Run 状态机。
 - `apps/agent-runtime` 负责 Profile 预检和运行，包含 Cordis、DSH、会话持久化、模型及数据库插件。
 - `packages/runtime-driver` 统一实现安装、预检和正式实例的启动及清理，处理产物复制和回连地址。
@@ -126,7 +127,7 @@ npm run smoke
 | 变量名 | 必填 | 默认值 | 说明 |
 |---|---|---|---|
 | `PLATFORM_MASTER_KEY` | 是 | 无 | 随机 32 字节 Base64，用于加密/解密数据库中的凭据和业务库连接串。**重启与多实例必须保持一致**。 |
-| `PLATFORM_ADMIN_KEY` | 是 | 无 | 管理接口 `/admin/*` 的 Bearer Token。 |
+| `COOKIE_SECURE` | 否 | `false` | HTTPS 反代设为 `true` 并保留外部 Host（含非默认端口）。API 将按 HTTPS 校验 Origin，并为 Cookie 添加 Secure。 |
 | `DATABASE_TYPE` | 否 | `postgres` | 平台库引擎，可选 `postgres` 或 `mysql`。 |
 | `DATABASE_URL` | 是 | 无 | 与所选引擎匹配的 PostgreSQL 或 MySQL 连接串，包含数据库名。 |
 | `DATABASE_POOL_SIZE` | 否 | `10` | PG/MySQL 连接池大小。 |
@@ -165,7 +166,7 @@ Runtime 的 `ctx.credentials.resolve()` 解析字符串密钥，`readRecord()` �
 
 持久化插件在独立的 Cordis 上下文中使用 `database/sessions`。业务库使用 `databases/<名称>`，名称中的 `-` 和 `_` 分别编码为 `--` 和 `-u`。Profile 和管理 API 直接用原始名称，名为 `sessions` 的业务库与会话库互不影响。
 
-请分别执行一次命令生成主密钥和管理密钥，保存在部署环境中。
+请执行以下命令生成主密钥，保存在部署环境中。
 
 ```sh
 node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
@@ -355,63 +356,37 @@ tar -czf ../my-agent.tgz package.json pnpm-lock.yaml pnpm-workspace.yaml vendor 
 
 ---
 
-### C. 平台管理手册（Admin API）
+### C. 平台管理手册（Platform API）
 
-所有 `/admin/*` 接口必须在请求头携带 `Authorization: Bearer <PLATFORM_ADMIN_KEY>`。
+打开[控制台](http://127.0.0.1:3000/console/)注册或登录。控制台与 `/platform/*` 同源部署，开发时由 Vite 代理，详见[控制台说明](apps/web/README.md)。使用空的 PostgreSQL 或 MySQL 平台库，当前结构版本为 9。账号开放注册，注册者即可上传 Profile，请将**整个站点和 API** 限制在可信网络内。
 
-#### Web 控制台
+#### 登录和权限
 
-`npm run build` 包含控制台构建，单独更新前端可用 `npm run build:web`。API 启动后访问[控制台](http://127.0.0.1:3000/console/)，填写 `PLATFORM_ADMIN_KEY`。默认连接当前站点，管理密钥仅保留在页面内存中。实际执行对话还需要 Redis 和 Worker。开发时可运行 `npm run dev:web`，详见[控制台使用说明](apps/web/README.md)。
+用户名为 3～32 位英文字母、数字、下划线或连字符，统一转小写。密码为 8～128 位，服务端使用随机盐和 scrypt 保存哈希。注册和登录成功返回 `{id,username,displayName}`，并设置为期 7 天的 `dsh_session`（HttpOnly、SameSite=Lax、Path=/platform）。所有写请求都必须携带与站点一致的 `Origin`，包括注册和登录。未登录返回 `401`，来源不符或角色不足返回 `403`，非成员访问空间或 Agent 返回 `404`。
 
-调用密钥使用 `PLATFORM_MASTER_KEY` 加密存储，有效期内管理员可反复查看、复制。吊销时清除密文。请妥善保管主密钥和管理密钥。
+注册时自动创建工作空间，创建者为所有者。所有者（`owner`）管理空间和成员。成员（`member`）和所有者都能管理 Agent、版本、凭据和 API Key。访客（`viewer`）可以查看成员、Agent 与配置概览，也可以在 Playground 对话。访客不能修改配置或查看 API Key。退出或调整角色后，权限从下一次请求起生效。退出空间不会吊销已经签发的业务 Key。
 
-#### 标准上线步骤
+下表均相对 `/platform`。请求体默认使用 JSON，成功默认返回 `200`，无正文的写操作返回 `204`。失败信息见 `message`。
 
-```sh
-# 1. 创建 Agent，记录返回的 id (<AGENT_ID>)
-curl -X POST http://127.0.0.1:3000/admin/agents \
-  -H "Authorization: Bearer <PLATFORM_ADMIN_KEY>" \
-  -H "Content-Type: application/json" \
-  -d '{"name":"my-agent"}'
+| 方法 | 路径 | 请求与结果 |
+|---|---|---|
+| POST | `/auth/register`、`/auth/login` | `{username,password}`，注册可带 `displayName`。重名注册返回 `409`，登录失败统一返回 `401`。 |
+| GET | `/auth/me` | 当前用户信息。 |
+| PUT | `/auth/password` | `{oldPassword,newPassword}`，原密码错误返回 `400`。成功后吊销其余会话。 |
+| POST | `/auth/logout` | 吊销当前会话并清除 Cookie。 |
+| GET、POST | `/workspaces` | 获取所在空间列表，或传 `{name}` 新建。空间包含 `id,name,role`。 |
+| PATCH | `/workspaces/:wid` | 所有者传 `{name}` 重命名。 |
+| GET | `/workspaces/:wid/members` | 成员的账号信息和 `role`。 |
+| PATCH、DELETE | `/workspaces/:wid/members/:userId` | 所有者传 `{role}` 改角色或用 DELETE 移除成员。 |
+| POST | `/workspaces/:wid/leave` | 退出空间。移除、退出、降级导致无所有者时均返回 `409`。 |
+| GET、POST | `/workspaces/:wid/invitations` | 所有者查看待接受邀请，或用 `{username,role}` 发出邀请，返回 `{id}`。已加入或已有邀请返回 `409`。 |
+| DELETE | `/workspaces/:wid/invitations/:invitationId` | 所有者撤销待处理邀请。 |
+| GET | `/invitations` | 自己收到的邀请列表，每条包含 `id,workspaceId,workspaceName,role`。 |
+| POST、DELETE | `/invitations/:invitationId/accept`、`/invitations/:invitationId` | POST 接受，DELETE 拒绝。邀请已处理或不属于自己返回 `404`。 |
 
-# 2. 上传 Profile .tgz（支持 application/gzip 或 multipart/form-data 单文件）
-# 接口同步执行静态检查、安装与独立子进程预检，返回版本对象与 preflightReport
-curl -X POST http://127.0.0.1:3000/admin/agents/<AGENT_ID>/versions \
-  -H "Authorization: Bearer <PLATFORM_ADMIN_KEY>" \
-  -H "Content-Type: application/gzip" \
-  --data-binary @my-agent.tgz
+#### 部署与调试
 
-# 3. 添加连接，可选设置默认模型。服务地址填写对应协议的根地址。
-curl -X PUT http://127.0.0.1:3000/admin/agents/<AGENT_ID>/models/providers/shop \
-  -H "Authorization: Bearer <PLATFORM_ADMIN_KEY>" \
-  -H "Content-Type: application/json" \
-  -d '{"name":"商城网关","protocol":"openai-completions","baseURL":"https://gateway.example.com/v1","apiKey":"<PROVIDER_KEY>","models":[{"id":"chat-fast"},{"id":"chat-pro","contextWindow":65536,"maxTokens":4096}]}'
-
-curl -X PUT http://127.0.0.1:3000/admin/agents/<AGENT_ID>/models/default \
-  -H "Authorization: Bearer <PLATFORM_ADMIN_KEY>" \
-  -H "Content-Type: application/json" \
-  -d '{"model":{"provider":"shop","model":"chat-fast"}}'
-
-# 4. 配置必需的会话库
-curl -X PUT http://127.0.0.1:3000/admin/agents/<AGENT_ID>/session-database \
-  -H "Authorization: Bearer <PLATFORM_ADMIN_KEY>" \
-  -H "Content-Type: application/json" \
-  -d '{"config":{"type":"postgres","url":"<SESSION_DB_URL>","poolSize":10}}'
-
-# 如需使用上例的 kb 工具，按名称配置业务库
-curl -X PUT http://127.0.0.1:3000/admin/agents/<AGENT_ID>/databases/kb \
-  -H "Authorization: Bearer <PLATFORM_ADMIN_KEY>" \
-  -H "Content-Type: application/json" \
-  -d '{"config":{"type":"postgres","url":"<BUSINESS_DB_URL>","poolSize":5},"readonly":true}'
-
-# 5. 激活 ready 状态的版本（同一接口也可用于回滚到历史 ready 版本）
-curl -X POST http://127.0.0.1:3000/admin/agents/<AGENT_ID>/versions/<VERSION_ID>/activate \
-  -H "Authorization: Bearer <PLATFORM_ADMIN_KEY>"
-
-# 6. 签发调用 API Key（返回 {id, key}，后续可在控制台反复复制）
-curl -X POST http://127.0.0.1:3000/admin/agents/<AGENT_ID>/api-keys \
-  -H "Authorization: Bearer <PLATFORM_ADMIN_KEY>"
-```
+在 Agents 创建 Agent，上传 Profile 压缩包并等待预检通过。配置模型、会话库和所需业务凭据后激活版本。Playground 直接使用登录态，业务系统在「运行配置」签发专用 Key。调试接口在 `/platform/agents/:id/playground` 下提供 `POST /sessions`、`POST /sessions/:sessionId/runs`、`POST /runs/:runId/cancel` 和 `GET /runs/:runId/events`，请求、返回值和 SSE 续传规则见下文同名业务接口。
 
 #### 模型连接
 
@@ -434,33 +409,33 @@ curl -X POST http://127.0.0.1:3000/admin/agents/<AGENT_ID>/api-keys \
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| `GET` | `/admin/system` | Node、DSH、profile-base 版本、平台数据库类型和上传大小上限。 |
-| `GET` | `/admin/agents`、`/admin/agents/:id` | 全部 Agent 或单个详情，包含会话库配置状态 `sessionDatabaseConfigured`、激活和排空状态、24 小时调用量及任务统计。 |
-| `POST` | `/admin/agents` | 创建 Agent，正文 `{"name":"...","description":"..."}`，说明可选。 |
-| `PATCH` | `/admin/agents/:id` | 修改名称或说明，成功返回 204。 |
-| `GET` | `/admin/agents/:id/versions` | 按上传时间倒序返回版本摘要、激活和排空状态。`canActivate` 表示版本已就绪、尚未激活且 Agent 已配置会话库。 |
-| `POST` | `/admin/agents/:id/versions` | 上传 `.tgz` 构建并预检，变更说明可用表单字段 `summary` 或 URI 编码的请求头 `x-version-summary`，返回 `201` 版本详情（失败版本自动清理安装目录并保留报告）。 |
-| `GET` | `/admin/agents/:id/versions/:vid` | 查询版本状态与完整 `preflightReport`（含安装日志与错误原因）。 |
-| `POST` | `/admin/agents/:id/versions/:vid/activate` | 激活或回滚到指定版本。版本未就绪或缺少会话库时返回 `409`。 |
-| `GET` | `/admin/models/catalog` | 内置 DeepSeek、OpenAI 和 Anthropic 的预设地址、协议与候选模型。只有保存到 Agent 的模型才可选。 |
-| `GET` | `/admin/agents/:id/models` | 返回 `{providers, defaultModel}`，默认值可为 `null`。每条连接含 `id` 和 `hasApiKey`，不返回密钥。 |
-| `PUT` | `/admin/agents/:id/models/providers/:provider` | 创建或替换一条连接，正文见上方示例。 |
-| `DELETE` | `/admin/agents/:id/models/providers/:provider` | 删除指定连接及所属模型。 |
-| `PUT` | `/admin/agents/:id/models/default` | 设置默认模型，传 `{"model":null}` 清空。 |
-| `GET` | `/admin/agents/:id/credentials` | 凭据名称、脱敏预览和更新时间。 |
-| `GET` | `/admin/agents/:id/session-database` | 未配置返回 `{"configured":false}`。已配置返回 `configured: true` 和 `type`、脱敏的 `target`、`poolSize`、`updatedAt`。 |
-| `POST` | `/admin/agents/:id/session-database/test` | 空请求体测试已保存的会话库，未配置时返回 `409`。传与 PUT 相同的配置可在首次保存前测试。 |
-| `PUT` | `/admin/agents/:id/session-database` | 传 `{"config":{"type":"postgres","url":"<SESSION_DB_URL>","poolSize":10}}` 设置会话库，也支持 `mysql`。成功返回 `204`，配置为空或初始化失败返回 `400`，存在排队或运行中任务返回 `409`。 |
-| `GET` | `/admin/agents/:id/databases` | 每个业务库返回名称 `slot`、`type`、脱敏的 `target`、`readonly`、`poolSize`、`updatedAt`。 |
-| `PATCH` | `/admin/agents/:id/databases/:slot` | 修改 `poolSize` 或 `readonly`，保留连接地址和密码。 |
-| `POST` | `/admin/agents/:id/databases/:slot/test` | 空请求体检查已保存连接，也可传与 PUT 相同的配置进行保存前检查。返回 `ok`、`latencyMs` 等。 |
-| `GET` | `/admin/agents/:id/api-keys` | 按签发时间倒序返回密钥。已吊销密钥的 `key` 为 `null`。 |
-| `PUT` | `/admin/agents/:id/credentials/:ref` | 新增/更新加密凭据，正文 `{"value":"..."}`，立即生效。 |
-| `DELETE` | `/admin/agents/:id/credentials/:ref` | 删除凭据。 |
-| `PUT` | `/admin/agents/:id/databases/:slot` | 按名称配置业务库，可指定 `readonly`（默认 `false`）。`config` 包括 `type`（`postgres` 或 `mysql`）、`url` 和可选的 `poolSize`（默认 10）。 |
-| `DELETE` | `/admin/agents/:id/databases/:slot` | 删除该名称的配置，成功返回 `204`。不检查版本占用，后续访问会报缺少该库。 |
-| `POST` | `/admin/agents/:id/api-keys` | 签发调用密钥，可选正文 `{"name":"..."}`，返回 `{"id":"...","key":"dsh_..."}`。 |
-| `DELETE` | `/admin/agents/:id/api-keys` | 吊销调用密钥，正文 `{"keyId":"签发时返回的id"}`。 |
+| `GET` | `/platform/system` | Node、DSH、profile-base 版本、平台数据库类型和上传大小上限。 |
+| `GET` | `/platform/workspaces/:wid/agents`、`/platform/agents/:id` | 当前工作空间的 Agent 列表或单个详情，包含会话库配置状态 `sessionDatabaseConfigured`、激活和排空状态、24 小时调用量及任务统计。 |
+| `POST` | `/platform/workspaces/:wid/agents` | 创建 Agent，正文 `{"name":"...","description":"..."}`，说明可选。 |
+| `PATCH` | `/platform/agents/:id` | 修改名称或说明，成功返回 204。 |
+| `GET` | `/platform/agents/:id/versions` | 按上传时间倒序返回版本摘要、激活和排空状态。`canActivate` 表示版本已就绪、尚未激活且 Agent 已配置会话库。 |
+| `POST` | `/platform/agents/:id/versions` | 上传 `.tgz` 构建并预检，变更说明可用表单字段 `summary` 或 URI 编码的请求头 `x-version-summary`，返回 `201` 版本详情（失败版本自动清理安装目录并保留报告）。 |
+| `GET` | `/platform/agents/:id/versions/:vid` | 查询版本状态与完整 `preflightReport`（含安装日志与错误原因）。 |
+| `POST` | `/platform/agents/:id/versions/:vid/activate` | 激活或回滚到指定版本。版本未就绪或缺少会话库时返回 `409`。 |
+| `GET` | `/platform/models/catalog` | 内置 DeepSeek、OpenAI 和 Anthropic 的预设地址、协议与候选模型。只有保存到 Agent 的模型才可选。 |
+| `GET` | `/platform/agents/:id/models` | 返回 `{providers, defaultModel}`，默认值可为 `null`。每条连接含 `id` 和 `hasApiKey`，不返回密钥。 |
+| `PUT` | `/platform/agents/:id/models/providers/:provider` | 创建或替换一条连接，正文包含 `name,protocol,baseURL,models`，密钥与地址变更见上文。 |
+| `DELETE` | `/platform/agents/:id/models/providers/:provider` | 删除指定连接及所属模型。 |
+| `PUT` | `/platform/agents/:id/models/default` | 设置默认模型，传 `{"model":null}` 清空。 |
+| `GET` | `/platform/agents/:id/credentials` | 凭据名称、脱敏预览和更新时间。 |
+| `GET` | `/platform/agents/:id/session-database` | 未配置返回 `{"configured":false}`。已配置返回 `configured: true` 和 `type`、脱敏的 `target`、`poolSize`、`updatedAt`。 |
+| `POST` | `/platform/agents/:id/session-database/test` | 空请求体测试已保存的会话库，未配置时返回 `409`。传与 PUT 相同的配置可在首次保存前测试。 |
+| `PUT` | `/platform/agents/:id/session-database` | 传 `{"config":{"type":"postgres","url":"<SESSION_DB_URL>","poolSize":10}}` 设置会话库，也支持 `mysql`。成功返回 `204`，配置为空或初始化失败返回 `400`，存在排队或运行中任务返回 `409`。 |
+| `GET` | `/platform/agents/:id/databases` | 每个业务库返回名称 `slot`、`type`、脱敏的 `target`、`readonly`、`poolSize`、`updatedAt`。 |
+| `PATCH` | `/platform/agents/:id/databases/:slot` | 修改 `poolSize` 或 `readonly`，保留连接地址和密码。 |
+| `POST` | `/platform/agents/:id/databases/:slot/test` | 空请求体检查已保存连接，也可传与 PUT 相同的配置进行保存前检查。返回 `ok`、`latencyMs` 等。 |
+| `GET` | `/platform/agents/:id/api-keys` | 按签发时间倒序返回密钥。已吊销密钥的 `key` 为 `null`。 |
+| `PUT` | `/platform/agents/:id/credentials/:ref` | 新增/更新加密凭据，正文 `{"value":"..."}`，立即生效。 |
+| `DELETE` | `/platform/agents/:id/credentials/:ref` | 删除凭据。 |
+| `PUT` | `/platform/agents/:id/databases/:slot` | 按名称配置业务库，可指定 `readonly`（默认 `false`）。`config` 包括 `type`（`postgres` 或 `mysql`）、`url` 和可选的 `poolSize`（默认 10）。 |
+| `DELETE` | `/platform/agents/:id/databases/:slot` | 删除该名称的配置，成功返回 `204`。不检查版本占用，后续访问会报缺少该库。 |
+| `POST` | `/platform/agents/:id/api-keys` | 签发调用密钥，可选正文 `{"name":"..."}`，返回 `{"id":"...","key":"dsh_..."}`。 |
+| `DELETE` | `/platform/agents/:id/api-keys` | 吊销调用密钥，正文 `{"keyId":"签发时返回的id"}`。 |
 
 ---
 

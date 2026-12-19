@@ -24,5 +24,5 @@ export function redisConfig() {
 export function platformConfig() {
   const masterKey = process.env.PLATFORM_MASTER_KEY
   if (!masterKey) throw new Error('PLATFORM_MASTER_KEY is required')
-  return { masterKey, adminKey: process.env.PLATFORM_ADMIN_KEY ?? '', artifactsDir: resolve(process.env.PROFILE_ARTIFACTS_DIR || resolve(rootDir, 'data/profiles')) }
+  return { masterKey, artifactsDir: resolve(process.env.PROFILE_ARTIFACTS_DIR || resolve(rootDir, 'data/profiles')) }
 }

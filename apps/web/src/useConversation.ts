@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { isTerminalRun, type ModelSelection, type RunEvent, type RunStatus } from '@dsh-cloud/contracts'
-import { useApi } from './api'
+import { playground } from './api'
 import { errorText } from './ui'
 
 interface Block { type: string; text?: string; name?: string; arguments?: string }
@@ -51,8 +51,7 @@ function consume(turn: Turn, event: RunEvent, elapsed: number): Frame {
   return { event, elapsed, summary }
 }
 
-export function useConversation() {
-  const api = useApi()
+export function useConversation(agentId: string) {
   const [session, setSession] = useState('')
   const [turns, setTurns] = useState<Turn[]>([])
   const [frames, setFrames] = useState<Frame[]>([])
@@ -74,13 +73,13 @@ export function useConversation() {
     return () => controller.abort()
   }, [])
 
-  async function observe(key: string, run: Turn, after: number) {
+  async function observe(run: Turn, after: number) {
     const { signal } = lifetime.current
     setDisconnected(false)
     setError('')
     const turn = { ...run }
     try {
-      for await (const event of api.runtime(key, signal).events(turn.id, after)) {
+      for await (const event of playground(agentId, signal).events(turn.id, after)) {
         const frame = consume(turn, event, Math.round(performance.now() - turn.started))
         const snapshot = { ...turn }
         setFrames(previous => [...previous, frame])
@@ -98,9 +97,9 @@ export function useConversation() {
     }
   }
 
-  async function send(key: string) {
+  async function send() {
     if (!input.trim() || busy) return
-    const runtime = api.runtime(key, lifetime.current.signal)
+    const runtime = playground(agentId, lifetime.current.signal)
     const started = performance.now()
     setSubmitting(true)
     setError('')
@@ -121,7 +120,7 @@ export function useConversation() {
       setInput('')
       setFrames([])
       setTurns(previous => [...previous.filter(t => t.id !== runId), turn])
-      void observe(key, turn, 0)
+      void observe(turn, 0)
     } catch (e) {
       setError(e instanceof SyntaxError ? '请填写有效的 context JSON。' : errorText(e))
     } finally {
@@ -129,16 +128,16 @@ export function useConversation() {
     }
   }
 
-  function resume(key: string) {
-    if (last) void observe(key, last, frames.at(-1)?.event.seq ?? 0)
+  function resume() {
+    if (last) void observe(last, frames.at(-1)?.event.seq ?? 0)
   }
 
-  async function cancel(key: string) {
+  async function cancel() {
     if (!last || stopping || submitting) return
     setStopping(true)
     try {
-      await api.runtime(key, lifetime.current.signal).cancel(last.id)
-      if (disconnected) resume(key)
+      await playground(agentId, lifetime.current.signal).cancel(last.id)
+      if (disconnected) resume()
     } catch (e) {
       setStopping(false)
       setError(errorText(e))

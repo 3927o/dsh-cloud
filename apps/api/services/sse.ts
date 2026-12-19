@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import { isTerminalRun } from '@dsh-cloud/contracts'
-import type { RunService } from '../services/runs.ts'
+import type { RunService } from './runs.ts'
 
 export async function streamRun(server: FastifyInstance, reply: FastifyReply, runs: RunService, runId: string, after: number, streams: Set<() => void>) {
   reply.hijack()
