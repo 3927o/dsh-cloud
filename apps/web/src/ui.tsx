@@ -6,7 +6,7 @@ import type { Agent, Version } from './api'
 export const short = (id?: string | null) => id?.slice(0, 8) || '—'
 const formatter = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium', hour12: false })
 export const date = (ms: number) => formatter.format(ms)
-export const slotsText = (a: Agent) => a.declaredSlots ? `已绑定 ${a.boundSlots}/${a.declaredSlots}` : '未声明'
+export const sessionDatabaseText = (a: Agent) => a.sessionDatabaseConfigured ? '已配置' : '未配置'
 export const errorText = (e: unknown) => e instanceof Error ? e.message : String(e)
 export const field = (form: FormData, name: string) => String(form.get(name) ?? '').trim()
 

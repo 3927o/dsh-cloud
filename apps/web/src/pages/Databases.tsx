@@ -1,8 +1,8 @@
 import { useEffect, useState, type MouseEventHandler } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Activity, ArrowLeftRight, CircleAlert, CircleCheck, LoaderCircle, MessagesSquare, Pencil, Trash2 } from 'lucide-react'
+import { Activity, ArrowLeftRight, CircleAlert, CircleCheck, LoaderCircle, MessagesSquare, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useAdmin, useApi, type Database, type Probe, type SessionDatabase } from '../api'
-import { Editor, Feedback, IconButton, Meta, date, field, short } from '../ui'
+import { Editor, Feedback, IconButton, Meta, date, field } from '../ui'
 
 function useProbe() {
   const api = useApi()
@@ -67,23 +67,26 @@ function ConnectionStats({ db, probe }: { db: Database | SessionDatabase; probe:
 }
 
 export function SessionDatabasePanel({ path, onChange }: { path: string; onChange: () => void }) {
-  const { data: db, error, isPending, refetch } = useAdmin<SessionDatabase>(path)
+  const cache = useQueryClient()
+  const { data, error, isPending } = useAdmin<SessionDatabase | { configured: false }>(path)
+  const db = data?.configured ? data : undefined
   const [editing, setEditing] = useState(false)
   const [changed, setChanged] = useState(false)
   const probe = useProbe()
   return <section className="panel">
     <div className="panel-header">
       <h2 className="panel-title"><MessagesSquare size={17} />会话存储</h2>
-      <button className="btn btn-sm btn-secondary" disabled={!db} onClick={() => setEditing(true)}>
-        <ArrowLeftRight />更换会话库
+      <button className="btn btn-sm btn-secondary" disabled={!data} onClick={() => setEditing(true)}>
+        {db ? <><ArrowLeftRight />更换会话库</> : <><Plus />配置会话库</>}
       </button>
     </div>
-    {error || isPending ? <Feedback error={error} /> : <>
+    {error || isPending ? <Feedback error={error} /> : !db ?
+      <div className="inline-note">未配置会话库。激活版本前，请先添加可读写的 PostgreSQL 或 MySQL 数据库。</div> : <>
       <div className="slot-row-head">
         <div className="kv-main">
-          <div className="row"><strong>{db.isDefault ? '平台默认库' : '自定义会话库'}</strong>
+          <div className="row"><strong>会话库</strong>
             <span className="pill pill-accent">{engines[db.type]}</span>
-            {changed && <span className="pill pill-success" role="status">已切换</span>}
+            {changed && <span className="pill pill-success" role="status">已保存</span>}
           </div>
           <span className="muted mono">{db.target}</span>
         </div>
@@ -91,75 +94,72 @@ export function SessionDatabasePanel({ path, onChange }: { path: string; onChang
       </div>
       <ConnectionStats db={db} probe={probe} />
     </>}
-    {editing && db && <SessionDatabaseEditor path={path} current={db} close={() => setEditing(false)} saved={async () => {
+    {editing && <SessionDatabaseEditor path={path} current={db} close={() => setEditing(false)} saved={async () => {
       probe.reset()
       onChange()
-      await refetch()
+      await cache.invalidateQueries()
       setChanged(true)
     }} />}
   </section>
 }
 
 function SessionDatabaseEditor({ path, current, close, saved }: {
-  path: string; current: SessionDatabase; close: () => void; saved: () => Promise<void>
+  path: string; current?: SessionDatabase; close: () => void; saved: () => Promise<void>
 }) {
   const api = useApi()
   const probe = useProbe()
-  const [type, setType] = useState(current.isDefault ? 'postgres' : 'default')
+  const [type, setType] = useState(current?.type ?? 'postgres')
   const [url, setUrl] = useState('')
   const preview = URL.parse(url)
   function body(form: FormData) {
-    return { config: type === 'default' ? null : { type, url: url.trim(), poolSize: Number(form.get('pool')) } }
+    return { config: { type, url: url.trim(), poolSize: Number(form.get('pool')) } }
   }
-  return <Editor title="更换会话库" submit="确认切换" onClose={close} save={async form => {
+  return <Editor title={current ? '更换会话库' : '配置会话库'} submit={current ? '确认切换' : '保存配置'} onClose={close} save={async form => {
     await api.admin(path, 'PUT', body(form))
     await saved()
   }}>
-    <Meta label="当前会话库">{engines[current.type]} · {current.target}</Meta>
+    {current && <Meta label="当前会话库">{engines[current.type]} · {current.target}</Meta>}
     <label className="field">目标数据库
-      <select className="select" value={type} onChange={e => { setType(e.target.value); setUrl(''); probe.reset() }}>
-        {!current.isDefault && <option value="default">恢复平台默认库</option>}
+      <select className="select" value={type} onChange={e => { setType(e.target.value as Database['type']); setUrl(''); probe.reset() }}>
         <option value="postgres">PostgreSQL</option><option value="mysql">MySQL</option>
       </select>
     </label>
-    {type !== 'default' && <>
-      <label className="field">连接 URL
-        <input className="input mono" type="password" name="target" autoComplete="off" required value={url}
-          placeholder={type + '://user:password@host/dbname'} onChange={e => { setUrl(e.target.value); probe.reset() }} />
-        {preview?.host && <span className="field-hint mono">{preview.host}{preview.pathname}</span>}
-      </label>
-      <label className="field">连接池上限<input className="input" type="number" name="pool" min={1}
-        defaultValue={current.poolSize} required onChange={() => probe.reset()} /></label>
-    </>}
+    <label className="field">连接 URL
+      <input className="input mono" type="password" name="target" autoComplete="off" required value={url}
+        placeholder={type + '://user:password@host/dbname'} onChange={e => { setUrl(e.target.value); probe.reset() }} />
+      {preview?.host && <span className="field-hint mono">{preview.host}{preview.pathname}</span>}
+      <span className="field-hint">本 Agent 的插件可以读取连接凭据。请使用独立的会话库和账号，勿填写平台库凭据。</span>
+    </label>
+    <label className="field">连接池上限<input className="input" type="number" name="pool" min={1}
+      defaultValue={current?.poolSize ?? 10} required onChange={() => probe.reset()} /></label>
+
     <div className="row editor-probe">
       <ProbeButton inEditor probe={probe} onClick={e => {
         const form = e.currentTarget.form!
         if (form.reportValidity()) probe.mutate({ path, body: body(new FormData(form)) })
       }} />
-      <span className="field-hint">确认切换时会自动创建缺少的会话表。</span>
+      <span className="field-hint">首次保存会自动建表。如有同名表，平台会停止初始化。</span>
     </div>
-    <div className="inline-note session-warning">
+    {current && <div className="inline-note session-warning">
       切换后立即生效，历史消息留在原库，不会迁移。继续使用原会话 ID 时只读取目标库中的历史。Playground 将开启新会话。
-    </div>
+    </div>}
   </Editor>
 }
 
 export function DatabaseRow({ db, path, edit, remove }: { db: Database; path: string; edit: () => void; remove: () => void }) {
   const probe = useProbe()
-  const occupied = db.inUseByVersionIds.length > 0
   return <>
     <div className="slot-row-head">
       <div className="kv-main">
         <div className="row"><strong className="mono">{db.slot}</strong>
-          <span className="pill pill-accent">{db.effectiveReadonly ? '只读' : '读写'}</span>
-          <span className="pill pill-neutral">{occupied ? db.inUseByVersionIds.map(short).join('、') + ' 使用中' : '未占用'}</span>
+          <span className="pill pill-accent">{db.readonly ? '只读' : '读写'}</span>
         </div>
         <span className="muted mono">{db.target}</span>
       </div>
       <div className="icon-actions">
         <ProbeButton probe={probe} onClick={() => probe.mutate({ path })} />
         <IconButton className="is-bordered" label="编辑连接" onClick={edit}><Pencil /></IconButton>
-        <IconButton className="is-bordered is-danger" disabled={occupied} label={occupied ? '使用中，无法删除' : '删除槽位'} onClick={remove}><Trash2 /></IconButton>
+        <IconButton className="is-bordered is-danger" label="删除业务库" onClick={remove}><Trash2 /></IconButton>
       </div>
     </div>
     <ConnectionStats db={db} probe={probe} />
@@ -184,14 +184,14 @@ export function DatabaseEditor({ root, current, close }: { root: string; current
     return { path, method: 'PUT', body: { config, readonly } }
   }
 
-  return <Editor title={current ? '编辑连接' : '绑定数据库'} onClose={close} save={async form => {
+  return <Editor title={current ? '编辑连接' : '添加数据库'} onClose={close} save={async form => {
     const { path, method, body } = binding(form)
     await api.admin(path, method, body)
     await cache.invalidateQueries()
   }}>
-    <label className="field">槽位名称<input className="input mono" name="slot" required pattern={'[a-z][a-z0-9_\\-]{0,63}'}
+    <label className="field">数据库名称<input className="input mono" name="slot" required pattern={'[a-z][a-z0-9_\\-]{0,63}'}
       defaultValue={current?.slot} readOnly={!!current} onChange={() => probe.reset()} placeholder="例如 kb" />
-      {!current && <span className="field-hint">与 Profile 声明一致。以小写字母开头，可含小写字母、数字、下划线和连字符，最多 64 个字符。</span>}</label>
+      {!current && <span className="field-hint">插件按此名称访问。以小写字母开头，可含小写字母、数字、下划线和连字符，最多 64 个字符。</span>}</label>
     <label className="field">数据库引擎
       <select className="select" value={type} onChange={e => { setType(e.target.value as Database['type']); probe.reset() }}>
         <option value="postgres">PostgreSQL</option><option value="mysql">MySQL</option>
@@ -203,8 +203,8 @@ export function DatabaseEditor({ root, current, close }: { root: string; current
     </label>
     <label className="field">连接池上限<input className="input" type="number" name="pool" min={1}
       defaultValue={current?.poolSize ?? 10} required onChange={() => probe.reset()} /></label>
-    <label><input name="readonly" type="checkbox" defaultChecked={current?.readonly} onChange={() => probe.reset()} />强制只读</label>
-    {current?.declaredReadonly && <span className="field-hint">当前版本要求只读，取消勾选后仍为只读。</span>}
+    <label><input name="readonly" type="checkbox" defaultChecked={current?.readonly} onChange={() => probe.reset()} />数据库服务只读</label>
+    <span className="field-hint">插件可以读取连接凭据。需要强制只读时，请使用只读数据库账号。</span>
     <div className="row editor-probe">
       <ProbeButton inEditor probe={probe} onClick={e => {
         const form = e.currentTarget.form!

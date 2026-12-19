@@ -25,7 +25,7 @@ export function Config({ agent, onStorageChange }: { agent: Agent; onStorageChan
   const api = useApi()
   const cache = useQueryClient()
   const counts: Partial<Record<typeof tabs[number], number>> = {
-    数据库: databases.data && databases.data.length + 1, 凭据: credentials.data?.length, 'API Keys': keys.data?.length,
+    数据库: databases.data && databases.data.length + Number(agent.sessionDatabaseConfigured), 凭据: credentials.data?.length, 'API Keys': keys.data?.length,
   }
   const close = () => setModal(undefined)
   const refresh = () => cache.invalidateQueries()
@@ -60,12 +60,11 @@ export function Config({ agent, onStorageChange }: { agent: Agent; onStorageChan
       {(tab === '全部' || tab === '模型') && <Models path={root + '/models'} />}
       {(tab === '全部' || tab === '数据库') &&
         <SessionDatabasePanel path={root + '/session-database'} onChange={onStorageChange} />}
-      {panel('数据库', '绑定数据库', { kind: 'database' }, databases, databases.data?.length ? <>
-        <div className="inline-note"><span className="dot dot-warning" />修改数据库绑定后，需要重启对应 Worker 才会生效。</div>
+      {panel('数据库', '添加数据库', { kind: 'database' }, databases, databases.data?.length ? <>
         {databases.data.map(db => <DatabaseRow key={db.slot + db.updatedAt} db={db} path={root + '/databases/' + db.slot}
           edit={() => setModal({ kind: 'database', item: db })}
-          remove={() => setModal({ kind: 'remove', title: '删除绑定 ' + db.slot, path: '/databases/' + db.slot })} />)}
-      </> : <Feedback>如 Profile 声明了数据库槽位，请按槽位名称绑定 PostgreSQL 或 MySQL。</Feedback>)}
+          remove={() => setModal({ kind: 'remove', title: '删除业务库 ' + db.slot, path: '/databases/' + db.slot })} />)}
+      </> : <Feedback>按需添加 PostgreSQL 或 MySQL，插件通过 ctx.databases.get(名称) 使用。</Feedback>)}
       {panel('凭据', '新增凭据', { kind: 'credential' }, credentials, credentials.data?.length ? credentials.data.map(c =>
         <div className="kv-row" key={c.ref}>
           <div className="kv-main"><strong className="mono">{c.ref}</strong>
@@ -115,15 +114,13 @@ function KeyRow({ item, fresh, revoke }: { item: ApiKey; fresh: boolean; revoke:
     <div className="kv-main">
       <strong title={item.id}>{item.name || short(item.id)} {fresh && <span className="pill pill-success">新生成</span>}</strong>
       <div className="kv-meta mono">
-        <span>{item.key ? shown ? item.key : item.key.slice(0, 10) + '••••' : '历史密钥，无法恢复原文'}</span>
+        <span>{shown ? item.key : item.key.slice(0, 10) + '••••'}</span>
         <span>最近使用 {item.lastUsedAt ? date(item.lastUsedAt) : '暂无记录'}</span>
       </div>
     </div>
     <div className="icon-actions">
-      {item.key && <>
-        <IconButton label={shown ? '隐藏密钥' : '查看明文'} onClick={() => setShown(!shown)}>{shown ? <EyeOff /> : <Eye />}</IconButton>
-        <CopyButton text={item.key} label="复制密钥" />
-      </>}
+      <IconButton label={shown ? '隐藏密钥' : '查看明文'} onClick={() => setShown(!shown)}>{shown ? <EyeOff /> : <Eye />}</IconButton>
+      <CopyButton text={item.key} label="复制密钥" />
       <IconButton label="吊销密钥" className="is-danger is-bordered" onClick={revoke}><Trash2 /></IconButton>
     </div>
   </div>

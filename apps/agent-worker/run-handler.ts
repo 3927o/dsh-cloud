@@ -1,30 +1,42 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseAccess } from '@dsh-cloud/database-client'
-import { RunRepository, RunOwnershipLostError, type TimedEvent } from '@dsh-cloud/database'
+import { RunRepository, RunOwnershipLostError, type TimedEvent } from '@dsh-cloud/platform-database'
 import { isTerminalRun, type RunEventPayload, type TerminalRunStatus } from '@dsh-cloud/contracts'
-import type { AgentExecutor } from './runtime/events.ts'
+import type { AgentExecutor } from '@dsh-cloud/contracts/runtime'
 import { appendEvent, toRunEvent } from './event-buffer.ts'
-export { toRunEvent } from './event-buffer.ts'
 
 export class RunCancelled extends Error {}
 const BATCH_MS = 100
 const MAX_OUTSTANDING = 4096
 
+interface RunTarget { agentId: string; versionId: string }
+
 export class AgentRunHandler {
   private readonly db: DatabaseAccess
   private readonly executor: AgentExecutor
   private readonly running = new Map<string, AbortController>()
-  constructor(db: DatabaseAccess, executor: AgentExecutor) { this.db = db; this.executor = executor }
+  private readonly identity: RunTarget
+  constructor(db: DatabaseAccess, executor: AgentExecutor, identity: RunTarget) {
+    this.db = db
+    this.executor = executor
+    this.identity = identity
+  }
   cancel(id: string): void { this.running.get(id)?.abort(new RunCancelled('Cancelled by caller')) }
+
+  private async lockPending(runs: RunRepository, id: string) {
+    const run = await runs.lock(id)
+    if (run && run.agent_id === this.identity.agentId && run.agent_version_id === this.identity.versionId
+      && !isTerminalRun(run.status)) return run
+  }
 
   async execute(runId: string, signal: AbortSignal): Promise<'done'> {
     signal.throwIfAborted()
     const token = randomUUID()
     const admission = await this.db.transaction(async manager => {
       const runs = new RunRepository(manager)
-      const run = await runs.lock(runId)
-      if (!run || isTerminalRun(run.status)) return undefined
-      if (run.status === 'running') { await runs.failUnfinished(runId, 'Execution was interrupted'); return undefined }
+      const run = await this.lockPending(runs, runId)
+      if (!run) return
+      if (run.status === 'running') { await runs.failLocked(run, 'Execution was interrupted'); return }
       await runs.start(runId, token)
       return run
     })
@@ -81,6 +93,10 @@ export class AgentRunHandler {
   }
   async deliveryFailed(id: string, error: Error): Promise<void> {
     console.error(`[AgentRun] Delivery failed for ${id}:`, error)
-    await this.db.transaction(manager => new RunRepository(manager).failUnfinished(id, 'Delivery failed'))
+    await this.db.transaction(async manager => {
+      const runs = new RunRepository(manager)
+      const run = await this.lockPending(runs, id)
+      if (run) await runs.failLocked(run, 'Delivery failed')
+    })
   }
 }

@@ -1,7 +1,7 @@
 import { normalizeApiKey, type GrantRecord } from '@deepseek-ai/dsh-credentials'
 import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
 import type { AgentModels, ModelProvider, ModelSelection, ProviderUpdate } from '@dsh-cloud/contracts'
-import { lockAgent, requireAgent, type CredentialRepository } from '@dsh-cloud/database'
+import { lockAgent, requireAgent, type CredentialRepository } from '@dsh-cloud/platform-database'
 import { DEFAULT_MODEL, defaultSelection, modelRecord, PlatformError, providerConfig, providerKey } from '@dsh-cloud/platform'
 
 export function modelCatalog(): ModelProvider[] {

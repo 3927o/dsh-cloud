@@ -25,13 +25,15 @@ export function modelRef({ id, baseURL }: ModelProvider) {
   return credentialRef(MODEL_REF_PREFIX + id.replaceAll('-', '_') + '_' + target)
 }
 
+export class ModelCredentialError extends Error {}
+
 export async function resolveModelRef(ref: string, read: (key: CredentialKey) => Promise<CredentialRecord | undefined>) {
   const parts = /^([a-z][a-z0-9_]{0,63})_[a-f0-9]{64}$/.exec(ref.slice(MODEL_REF_PREFIX.length))
-  if (!parts) throw new Error('无效的模型凭据引用。')
+  if (!parts) throw new ModelCredentialError('无效的模型凭据引用。')
   const id = parts[1].replaceAll('_', '-')
   const provider = providerConfig(await read(providerKey(id)))
   if (!provider?.models.length || provider.id !== id || modelRef(provider) !== ref) {
-    throw new Error('模型服务已撤销或地址已变更，请重新选择模型后重试。')
+    throw new ModelCredentialError('模型服务已撤销或地址已变更，请重新选择模型后重试。')
   }
   return provider.apiKey
 }

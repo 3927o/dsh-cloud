@@ -16,14 +16,8 @@ export class SessionRepository {
     return rows[0]
   }
 
-  async list(ids: string[]) {
-    const rows: SessionRow[] = []
-    for (let i = 0; i < ids.length; i += 500) {
-      const batch = ids.slice(i, i + 500)
-      const sql = this.sql(`SELECT * FROM sessions WHERE id IN (${batch.map(() => '?').join(', ')})`)
-      rows.push(...await this.tx.query<SessionRow>(sql, batch))
-    }
-    return rows
+  list() {
+    return this.tx.query<SessionRow>('SELECT * FROM sessions')
   }
 
   async insert(row: SessionRow) {

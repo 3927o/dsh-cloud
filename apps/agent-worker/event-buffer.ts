@@ -1,7 +1,6 @@
-import type { AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
+import type { AssistantStreamFrame, AgentRuntimeEvent } from '@dsh-cloud/contracts/runtime'
 import type { RunEventPayload } from '@dsh-cloud/contracts'
-import type { TimedEvent } from '@dsh-cloud/database'
-import type { AgentRuntimeEvent } from './runtime/events.ts'
+import type { TimedEvent } from '@dsh-cloud/platform-database'
 
 export function toRunEvent(input: AgentRuntimeEvent): RunEventPayload {
   if (input.type === 'assistant-stream') return { type: 'assistant.stream', data: input.frame }

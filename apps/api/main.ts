@@ -1,7 +1,8 @@
-import { openPlatformDatabase, outboxStore, RunRepository } from '@dsh-cloud/database'
+import { openPlatformDatabase, outboxStore, RunRepository } from '@dsh-cloud/platform-database'
 import { RedisQueue, CancelChannel, versionQueueName } from '@dsh-cloud/queue'
 import type { RunJob } from '@dsh-cloud/contracts'
 import { databaseConfig, loadEnvironment, platformConfig, redisConfig } from '@dsh-cloud/config'
+import { runtimeDriver } from '@dsh-cloud/runtime-driver'
 import { SecretBox } from '@dsh-cloud/platform'
 import { ApiKeyService } from './services/api-keys.ts'
 import { RunService } from './services/runs.ts'
@@ -12,6 +13,7 @@ import { createServer } from './server.ts'
 loadEnvironment()
 const config = databaseConfig()
 const platform = platformConfig()
+const driver = runtimeDriver(process.env.RUNTIME_DRIVER)
 const secrets = new SecretBox(platform.masterKey)
 const database = await openPlatformDatabase(config, secrets)
 const { db } = database
@@ -32,7 +34,7 @@ const close = () => closing ??= (async () => {
 })()
 try {
   server = await createServer({ ...database, apiKeys: new ApiKeyService(db, secrets), runs: new RunService(db, id => cancel.publish(id)),
-    versions: new VersionService(db, platform.artifactsDir), adminKey: platform.adminKey,
+    versions: new VersionService(db, platform.artifactsDir, driver), adminKey: platform.adminKey,
     corsOrigins: (process.env.CORS_ORIGINS ?? '').split(',').filter(Boolean) })
   server.addHook('onClose', close)
   dispatcher.start()

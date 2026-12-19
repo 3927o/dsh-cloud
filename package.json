@@ -10,7 +10,6 @@
     "build": "npm run build --workspace packages/profile-base && npm run build:web",
     "build:web": "npm run build --workspace @dsh-cloud/web",
     "dev:web": "npm run dev --workspace @dsh-cloud/web",
-    "start:supervisor": "node apps/supervisor/main.ts",
     "profiles:prepare": "node scripts/prepare-profiles.ts"
   },
   "engines": {
@@ -18,7 +17,8 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.4",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "@types/ws": "8.18.1"
   },
   "workspaces": [
     "apps/*",

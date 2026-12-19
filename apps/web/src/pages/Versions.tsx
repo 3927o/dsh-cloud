@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router'
-import { ArrowRight, ChevronDown, ChevronUp, CircleCheck, CircleMinus, CircleX, History, PackageOpen, SquareTerminal, Upload } from 'lucide-react'
+import { ChevronDown, ChevronUp, CircleCheck, CircleMinus, CircleX, History, PackageOpen, SquareTerminal, Upload } from 'lucide-react'
 import { useAdmin, useApi, type Agent, type SystemInfo, type Version, type VersionDetail } from '../api'
-import { CopyButton, Editor, EmptyState, Feedback, IconButton, Meta, PageHeader, Status, date, short, slotsText, versionStatus, versionStatusText } from '../ui'
+import { CopyButton, Editor, EmptyState, Feedback, IconButton, Meta, PageHeader, Status, date, short, sessionDatabaseText, versionStatus, versionStatusText } from '../ui'
 import './versions.css'
 
 export function Versions({ agent, system }: { agent: Agent; system: SystemInfo }) {
@@ -38,10 +38,10 @@ export function Versions({ agent, system }: { agent: Agent; system: SystemInfo }
         <span className="field-hint">根目录需包含 package.json 和 pnpm-lock.yaml。</span>
       </label>
       <label className="field">变更说明（可选）<input className="input" name="summary" placeholder="简述本次更新，方便回滚时查找" /></label>
-      <span className="field-hint">上传后将安装依赖并执行预检，请等待结果。新版本需要手动激活。</span>
+      <span className="field-hint">预检会在本机运行代码，请只上传可信的 Profile。新版本需要手动激活。</span>
     </Editor>}
     {error || !versions ? <Feedback error={error} /> : !choice ? <EmptyState icon={PackageOpen} title="上传第一个版本"
-      hint={`选择 .tgz 或 .tar.gz 格式的 Profile 压缩包（最大 ${maxMB} MiB）。预检通过后，手动激活即可调试。`}>
+      hint={`选择 .tgz 或 .tar.gz 格式的 Profile 压缩包（最大 ${maxMB} MiB）。预检通过并配置会话库后即可激活。`}>
       {uploadButton}
     </EmptyState> : <>
       <section className="prod-banner" aria-label="当前版本">
@@ -59,7 +59,7 @@ export function Versions({ agent, system }: { agent: Agent; system: SystemInfo }
           <Meta label="SHA256"><span className="mono">{active?.archiveSha256?.slice(0, 14) || '—'}</span>
             {active?.archiveSha256 && <CopyButton label="复制 SHA256" text={active.archiveSha256} />}</Meta>
           <Meta label="任务与排空版本">{agent.runningRuns} 执行 · {agent.queuedRuns} 排队 · {agent.drainingVersionCount} 排空</Meta>
-          <Meta label="数据库">{slotsText(agent)}</Meta>
+          <Meta label="会话库">{sessionDatabaseText(agent)}</Meta>
           <Meta label="运行时"><span className="mono">DSH {system.dshVersion}</span></Meta>
         </div>
       </section>
@@ -102,7 +102,6 @@ function Inspection({ path, agentId }: { path: string; agentId: string }) {
   if (error || !version) return <Feedback error={error} />
   const report = version.preflightReport
   const checks = report?.checks ?? []
-  const slots = Object.entries(version.databases)
   const logs = [report?.buildLog, ...(report?.logs || []).map(l => `[${l.level}] ${l.message}`), report?.error].filter(Boolean).join('\n')
   return <section className="panel">
     <div className="panel-header">
@@ -116,8 +115,8 @@ function Inspection({ path, agentId }: { path: string; agentId: string }) {
     </div>
     <div className="audit-body">
       <div>{version.summary}<div className="row muted mono"><span>{version.id}</span><CopyButton label="复制版本 ID" text={version.id} /></div></div>
-      {version.status === 'ready' && version.missingSlots.length > 0 &&
-        <div className="inline-note">还需绑定数据库槽位 {version.missingSlots.join('、')}，才能激活此版本。
+      {version.status === 'ready' && !version.isActive && !version.canActivate &&
+        <div className="inline-note">激活此版本前，请先配置会话库。
           <Link to={'/config/' + agentId}>前往配置</Link>
         </div>}
       {activation.error && <div className="error" role="alert">{activation.error.message}</div>}
@@ -133,14 +132,6 @@ function Inspection({ path, agentId }: { path: string; agentId: string }) {
           </div>
         })}</div>
       </div>}
-      <div>
-        <div className="section-label spread">数据库槽位<Link className="row" to={'/config/' + agentId}>配置 <ArrowRight size={14} /></Link></div>
-        {!slots.length && <div className="slot-inline-row muted">未声明外部数据库</div>}
-        {slots.map(([name, declaration]) => <div className="slot-inline-row" key={name}>
-          <span className="mono">{name} · {declaration.readonly ? '要求只读' : '按绑定配置'}</span>
-          {version.missingSlots.includes(name) ? <span className="pill pill-warning">激活前需绑定</span> : <span className="pill pill-success">已绑定</span>}
-        </div>)}
-      </div>
       <div className="terminal-box">
         <div className="terminal-header">构建日志<div className="icon-actions">
           {!!logs && <CopyButton dark text={logs} label="复制日志" />}

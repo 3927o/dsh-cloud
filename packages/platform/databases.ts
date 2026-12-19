@@ -25,8 +25,5 @@ export function databaseRecord(config: DatabaseConfig, readonly = false): GrantR
 
 export function databaseCredential(record: CredentialRecord | undefined): DatabaseCredential {
   if (record?.kind !== 'grant') throw new Error('Missing database credential')
-  const binding = record.payload as DatabaseCredential
-  // Archived file bindings can still exist under the same credential key.
-  if (!binding.config.url) throw new Error('Database credential requires a connection URL')
-  return binding
+  return record.payload as DatabaseCredential
 }

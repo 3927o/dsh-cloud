@@ -4,6 +4,6 @@ import { postgres } from '@dsh-cloud/database-driver-postgres'
 
 export const builtInDrivers = [postgres, mysql] as const
 
-// Platform access precedes Worker boot. Runtime slots use a separate registry scoped to Cordis.
+// Runtime plugins register the same drivers in their own Cordis context.
 export const platformDrivers = new DatabaseRegistry()
 for (const driver of builtInDrivers) platformDrivers.register(driver)

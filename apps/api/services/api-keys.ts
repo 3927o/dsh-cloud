@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { IsNull } from 'typeorm'
-import { ApiKeyEntity, requireAgent } from '@dsh-cloud/database'
+import { ApiKeyEntity, requireAgent } from '@dsh-cloud/platform-database'
 import type { DatabaseAccess } from '@dsh-cloud/database-client'
 import { hashApiKey, type SecretBox } from '@dsh-cloud/platform'
 

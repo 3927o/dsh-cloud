@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router'
 import { Boxes, Grid2X2, Layers, List, Pencil, Plus, Search, SearchX, SlidersHorizontal, SquareTerminal } from 'lucide-react'
 import { useApi, type Agent } from '../api'
-import { AgentAvatar, CopyButton, Editor, EmptyState, IconButton, Meta, PageHeader, Status, field, short, slotsText } from '../ui'
+import { AgentAvatar, CopyButton, Editor, EmptyState, IconButton, Meta, PageHeader, Status, field, short, sessionDatabaseText } from '../ui'
 import './agents.css'
 
 const compactView = matchMedia('(max-width: 1080px)')
@@ -103,16 +103,16 @@ export function Agents({ agents, selected }: { agents: Agent[]; selected?: strin
         {rows.map(a => <article className="agent-card" key={a.id} onClick={() => navigate('/versions/' + a.id)}>
           <div className="agent-card-top">{identity(a)}<Status value={a.status} /></div>
           <div className="agent-card-meta">
-            <Meta label="任务">{runs(a)}</Meta><Meta label="数据库">{slotsText(a)}</Meta><Meta label="24h 调用">{a.runs24h.toLocaleString()}</Meta>
+            <Meta label="任务">{runs(a)}</Meta><Meta label="会话库">{sessionDatabaseText(a)}</Meta><Meta label="24h 调用">{a.runs24h.toLocaleString()}</Meta>
           </div>
           <div className="agent-card-actions"><span className="muted"><span className="mono">{short(a.activeVersionId)}</span> · {a.versionCount} 个版本</span>{actions(a)}</div>
         </article>)}
       </div> : <div className="panel table-panel">
         <table className="agents-table">
-          <thead><tr>{['Agent', '当前版本', '任务', '数据库', '24h 调用', '操作'].map(t => <th scope="col" key={t}>{t}</th>)}</tr></thead>
+          <thead><tr>{['Agent', '当前版本', '任务', '会话库', '24h 调用', '操作'].map(t => <th scope="col" key={t}>{t}</th>)}</tr></thead>
           <tbody>{rows.map(a => <tr key={a.id} onClick={() => navigate('/versions/' + a.id)}>
             <td>{identity(a)}</td><td><div className="row"><Status value={a.status} /><span className="mono muted" title={a.activeVersionId ?? ''}>{short(a.activeVersionId)}</span></div></td>
-            <td>{runs(a)}</td><td>{slotsText(a)}</td><td className="tnum">{a.runs24h.toLocaleString()}</td><td>{actions(a)}</td>
+            <td>{runs(a)}</td><td>{sessionDatabaseText(a)}</td><td className="tnum">{a.runs24h.toLocaleString()}</td><td>{actions(a)}</td>
           </tr>)}</tbody>
         </table>
       </div>}

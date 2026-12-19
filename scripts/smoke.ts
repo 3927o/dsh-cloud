@@ -11,8 +11,10 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { credentialRef, credentialKey } from '@deepseek-ai/dsh-credentials'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { SessionPersistenceNotFoundError } from '@deepseek-ai/dsh-session-persistence'
-import { openPlatformDatabase, outboxStore, RunRepository, VersionEntity } from '@dsh-cloud/database'
+import { runtimeDriver } from '@dsh-cloud/runtime-driver'
+import { RuntimeCredentials } from '../apps/agent-worker/credentials.ts'
+import { setSessionDatabase } from '../apps/api/services/session-database.ts'
+import { openPlatformDatabase, outboxStore, RunRepository, VersionEntity } from '@dsh-cloud/platform-database'
 import type { DatabaseConfig } from '@dsh-cloud/database-client'
 import { databaseRecord, SESSION_CREDENTIAL, SecretBox } from '@dsh-cloud/platform'
 import { BASE_VERSION } from '@dsh-cloud/platform/profiles'
@@ -21,7 +23,7 @@ import type { RunAccepted, RunSnapshot, RunStreamEvent } from '@dsh-cloud/contra
 import { AgentRunHandler } from '../apps/agent-worker/run-handler.ts'
 import { startEchoServer } from '../examples/echo-server.ts'
 import { setDefaultModel, setProvider } from '../apps/api/services/models.ts'
-import { AgentRuntime } from '../apps/agent-worker/runtime/index.ts'
+import { AgentRuntime } from '../apps/agent-runtime/runtime/index.ts'
 import { ApiKeyService } from '../apps/api/services/api-keys.ts'
 import { createAgent, createSession } from '../apps/api/services/agents.ts'
 import { setCredential } from '../apps/api/services/credentials.ts'
@@ -62,25 +64,27 @@ async function smoke(postgres: ReturnType<typeof startTestPostgres>) {
   const secrets = new SecretBox(randomBytes(32).toString('base64'))
   const platform = await openPlatformDatabase(config, secrets)
   const { db, credentials } = platform
-  const agent = await createAgent(platform, 'echo')
+  const access = new RuntimeCredentials(credentials)
+  const agent = await createAgent(db, 'echo')
+  const sessionDatabase = postgres.database()
+  await setSessionDatabase(credentials, agent.id, { config: sessionDatabase })
   const echo = await startEchoServer()
   async function configureEcho(id: string) {
     await setProvider(credentials, id, 'echo', echo.provider)
     await setDefaultModel(credentials, id, { provider: 'echo', model: 'echo-1' })
   }
   await configureEcho(agent.id)
-  const versions = new VersionService(db, join(dir, 'profiles'))
+  const versions = new VersionService(db, join(dir, 'profiles'), runtimeDriver())
   const version = { id: randomUUID(), agent_id: agent.id, artifact_path: profileDir, base_version: BASE_VERSION,
-    status: 'ready' as const, databases: '{}', created_at: Date.now() }
+    status: 'ready' as const, created_at: Date.now() }
   await db.transaction(m => m.getRepository(VersionEntity).insert(version))
   await versions.activate(agent.id, version.id)
   const apiKeys = new ApiKeyService(db, secrets)
   const { key } = await apiKeys.issue(agent.id)
   const headers = { authorization: `Bearer ${key}` }
-  const sessionDatabase = postgres.database()
-  await db.transaction(m => credentials.put(m, { owner_id: agent.id, key: SESSION_CREDENTIAL, kind: 'session-database' }, databaseRecord(sessionDatabase)))
-  const runtime = new AgentRuntime({ profileDir, credentials, agentId: agent.id, slots: {} })
-  const server = await createServer({ ...platform, apiKeys, versions, runs: new RunService(db, async () => {}), adminKey: 'smoke-admin', logger: false })
+  const runtime = new AgentRuntime({ profileDir, credentials: access.forAgent(agent.id) })
+  const serverRuns = new RunService(db, async () => {})
+  const server = await createServer({ ...platform, apiKeys, versions, runs: serverRuns, adminKey: 'smoke-admin', logger: false })
   const failures: string[] = []
   const check = (ok: boolean, label: string) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${label}`); if (!ok) failures.push(label) }
 
@@ -95,17 +99,17 @@ async function smoke(postgres: ReturnType<typeof startTestPostgres>) {
   }
 
   try {
-    const preflight = new AgentRuntime({ profileDir, slots: { sessions: {} }, preflight: true })
+    const preflight = new AgentRuntime({ profileDir, preflight: true })
     try {
       await preflight.init()
       const slot = preflight.context.databases.get('sessions')
-      await assert.rejects(slot.query('SELECT 1'), /预检期间不能访问业务数据库/)
-      await assert.rejects(slot.acquire(), /预检期间不能访问业务数据库/)
-      check((await preflight.context.sessionPersistence.list()).length === 0, 'preflight keeps the sessions business slot separate from temporary persistence')
+      await assert.rejects(slot.query('SELECT 1'), /预检期间不能访问数据库/)
+      await assert.rejects(slot.acquire(), /预检期间不能访问数据库/)
+      await assert.rejects(preflight.context.sessionPersistence.list(), /预检期间不能访问数据库/)
     } finally { await preflight.dispose() }
 
     await runtime.init()
-    assert.throws(() => runtime.context.databases.get('sessions'), /not declared/)
+    await assert.rejects(runtime.context.databases.get('sessions').query('SELECT 1'), /未配置业务数据库：sessions/)
     const provider = runtime.context.credentials
     assert.deepEqual(await provider.readRecord(SESSION_CREDENTIAL), databaseRecord(sessionDatabase))
     check(!await provider.resolve(credentialRef('sessions')), 'session database is separate from string credentials')
@@ -116,7 +120,7 @@ async function smoke(postgres: ReturnType<typeof startTestPostgres>) {
     assert.deepEqual(await provider.readRecord(grant), { kind: 'grant', payload: { token: 'example' } })
     await provider.deleteRecord(grant)
     assert.equal(await provider.readRecord(grant), undefined)
-    const handler = new AgentRunHandler(db, runtime)
+    const handler = new AgentRunHandler(db, runtime, { agentId: agent.id, versionId: version.id })
     const outbox = outboxStore(db)
     // Stand-in for Redis + QueueWorker: deliver every pending outbox entry to the handler.
     const drain = async () => {
@@ -130,10 +134,10 @@ async function smoke(postgres: ReturnType<typeof startTestPostgres>) {
       headers: { authorization: 'Bearer smoke-admin', 'content-type': 'application/json' }, body: JSON.stringify({ name: 'other' }) })
     assert.equal(response.status, 200)
     const other = await response.json() as { id: string }
-    assert.deepEqual(await credentials.get(other.id, SESSION_CREDENTIAL), databaseRecord(config))
+    assert.equal(await credentials.get(other.id, SESSION_CREDENTIAL), undefined)
     const foreign = await createSession(db, other.id)
     check((await fetch(`${address}/v1/sessions/${foreign.sessionId}/events`, { headers })).status === 404, 'API rejects another Agent’s session')
-    await assert.rejects(runtime.execute({ id: randomUUID(), sessionId: foreign.sessionId, input: 'x' }, new AbortController().signal, () => {}), SessionPersistenceNotFoundError)
+    await assert.rejects(serverRuns.submit(agent.id, foreign.sessionId, { input: 'x' }), /Session not found/)
     const { sessionId } = await (await fetch(`${address}/v1/sessions`, { method: 'POST', headers })).json() as { sessionId: string }
     const post = (body: unknown) => fetch(`${address}/v1/sessions/${sessionId}/runs`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) })
     let lastRunId = ''
@@ -142,7 +146,7 @@ async function smoke(postgres: ReturnType<typeof startTestPostgres>) {
       if (lastRunId) {
         await runtime.dispose()
         await runtime.init()
-        check(!!await runtime.context.sessionPersistence.stat(SessionId(sessionId)), 'restarted Worker finds the previous turn')
+        check(!!await runtime.context.sessionPersistence.stat(SessionId(sessionId)), 'restarted Runtime finds the previous turn')
       }
       const request = { requestId: randomUUID(), input }
       const submitted = await post(request)
@@ -186,10 +190,11 @@ async function smoke(postgres: ReturnType<typeof startTestPostgres>) {
     check((await fetch(`${address}/v1/runs/${randomUUID()}`, { headers })).status === 404, 'unknown run → 404')
     check((await fetch(`${address}/v1/runs/${lastRunId}/events?after=99999`, { headers })).status === 400, 'cursor past the end → 400')
     const stored = await runtime.context.sessionPersistence.stat(SessionId(sessionId))
-    check(stored?.eventCount === history.events.length, `API and Worker see the same ${stored?.eventCount} events`)
+    check(stored?.eventCount === history.events.length, `API and Runtime see the same ${stored?.eventCount} events`)
 
     await configureEcho(other.id)
-    const otherRuntime = new AgentRuntime({ profileDir, credentials, agentId: other.id, slots: {} })
+    await setSessionDatabase(credentials, other.id, { config: postgres.database() })
+    const otherRuntime = new AgentRuntime({ profileDir, credentials: access.forAgent(other.id) })
     try {
       await otherRuntime.init()
       assert.equal(await otherRuntime.execute({ id: randomUUID(), sessionId: foreign.sessionId, input: 'other' },
@@ -200,7 +205,7 @@ async function smoke(postgres: ReturnType<typeof startTestPostgres>) {
       check(otherHistory.events.filter(event => event.type === 'user/message').length === 1
         && !await runtime.context.sessionPersistence.stat(SessionId(foreign.sessionId))
         && !await otherRuntime.context.sessionPersistence.stat(SessionId(sessionId)),
-      'API and Worker select the correct database for each Agent')
+      'API and Runtime select the correct database for each Agent')
     } finally { await otherRuntime.dispose() }
 
     // v2 claims active_session at submission, so duplicate active runs fail at the database boundary.

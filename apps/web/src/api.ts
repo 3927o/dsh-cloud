@@ -20,8 +20,7 @@ export interface Agent {
   runningRuns: number
   queuedRuns: number
   drainingVersionCount: number
-  declaredSlots: number
-  boundSlots: number
+  sessionDatabaseConfigured: boolean
 }
 export interface Version {
   id: string
@@ -33,8 +32,6 @@ export interface Version {
   isActive: boolean
   isDraining: boolean
   canActivate: boolean
-  databases: Record<string, { readonly?: boolean }>
-  missingSlots: string[]
 }
 export interface Report {
   checks: { id: string; title: string; status: 'passed' | 'failed' | 'skipped'; detail: string }[]
@@ -49,9 +46,9 @@ export interface Credential { ref: string; preview: string; updatedAt: number }
 export interface ApiKey {
   id: string
   name: string | null
-  key: string | null
+  key: string
   lastUsedAt: number | null
-  revokedAt: number | null
+  revokedAt: null
   createdAt: number
 }
 export interface Database {
@@ -59,16 +56,13 @@ export interface Database {
   type: 'postgres' | 'mysql'
   target: string
   readonly: boolean
-  declaredReadonly: boolean
-  effectiveReadonly: boolean
   poolSize: number
   updatedAt: number
-  inUseByVersionIds: string[]
 }
 export interface SessionDatabase {
   type: Database['type']
   target: string
-  isDefault: boolean
+  configured: true
   poolSize: number
   updatedAt: number
 }
@@ -136,7 +130,7 @@ export function useKeys(id: string) {
   const path = `/agents/${id}/api-keys`
   return useQuery({
     queryKey: [path],
-    queryFn: async () => (await api.admin<ApiKey[]>(path)).filter(k => !k.revokedAt),
+    queryFn: async () => (await api.admin<(ApiKey | { revokedAt: number })[]>(path)).filter((k): k is ApiKey => k.revokedAt === null),
     gcTime: 0,
   })
 }

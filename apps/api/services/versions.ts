@@ -1,62 +1,31 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { fork, spawn } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { extract } from 'tar'
-import { AgentEntity, VersionEntity, lockAgent, requireAgent, requireBindings, type VersionRow } from '@dsh-cloud/database'
+import { AgentEntity, VersionEntity, lockAgent, requireAgent, requireSessionDatabase, type VersionRow } from '@dsh-cloud/platform-database'
 import type { DatabaseAccess } from '@dsh-cloud/database-client'
 import { PlatformError } from '@dsh-cloud/platform'
-import { BASE_VERSION, auditProfile, copyProfile, type ProfileCheck } from '@dsh-cloud/platform/profiles'
-import type { DatabaseSlots } from '@dsh-cloud/profile-base'
-
-export interface PreflightReport { ok: boolean; error?: string; slots?: DatabaseSlots; logs: { level: string; message: string }[] }
-function install(dir: string): Promise<{ log: string; code: number | null }> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm', ['install', '--frozen-lockfile', '--ignore-scripts', '--ignore-pnpmfile'], {
-      cwd: dir, shell: process.platform === 'win32', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    let log = ''
-    child.stdout.on('data', chunk => { log += chunk })
-    child.stderr.on('data', chunk => { log += chunk })
-    const timer = setTimeout(() => child.kill(), 300_000)
-    child.once('error', error => { clearTimeout(timer); reject(error) })
-    child.once('close', code => { clearTimeout(timer); resolve({ log, code }) })
-  })
-}
-
-function preflight(dir: string): Promise<PreflightReport> {
-  return new Promise((resolve, reject) => {
-    const child = fork(new URL('../../agent-worker/preflight.ts', import.meta.url), [dir], {
-      windowsHide: true, execArgv: [], stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-      // Preflight never receives production connection strings or secrets.
-      env: Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(PATH|PATHEXT|SystemRoot|WINDIR|TEMP|TMP|HOME|USERPROFILE)$/i.test(key))),
-    })
-    let report: PreflightReport | undefined
-    let output = ''
-    child.stdout?.on('data', chunk => { output += chunk })
-    child.stderr?.on('data', chunk => { output += chunk })
-    child.on('message', value => { report = value as PreflightReport })
-    const timer = setTimeout(() => child.kill(), 60_000)
-    child.once('error', error => { clearTimeout(timer); reject(error) })
-    child.once('exit', code => {
-      clearTimeout(timer)
-      resolve(report && code === 0 ? report : { ok: false, error: report?.error ?? `Preflight exited ${code}: ${output}`, logs: report?.logs ?? [] })
-    })
-  })
-}
+import { BASE_VERSION, auditProfile, type ProfileCheck } from '@dsh-cloud/platform/profiles'
+import type { PreflightReport } from '@dsh-cloud/contracts/runtime'
+import type { RuntimeDriver } from '@dsh-cloud/runtime-driver'
 
 export class VersionService {
   private readonly db: DatabaseAccess
   private readonly root: string
-  constructor(db: DatabaseAccess, root: string) { this.db = db; this.root = resolve(root) }
+  private readonly driver: RuntimeDriver
+  constructor(db: DatabaseAccess, root: string, driver: RuntimeDriver) {
+    this.db = db
+    this.root = resolve(root)
+    this.driver = driver
+  }
 
   async activate(agentId: string, versionId: string) {
     await this.db.transaction(async m => {
       await lockAgent(m, agentId)
       const version = await m.getRepository(VersionEntity).findOneBy({ id: versionId, agent_id: agentId, status: 'ready' })
       if (!version) throw new PlatformError(409, 'Version is not ready')
-      await requireBindings(m, agentId, Object.keys(JSON.parse(version.databases)))
+      await requireSessionDatabase(m, agentId)
       await m.getRepository(AgentEntity).update({ id: agentId }, { active_version_id: versionId })
     })
   }
@@ -65,7 +34,7 @@ export class VersionService {
     const start = Date.now()
     const row: VersionRow = { id: randomUUID(), agent_id: agentId, artifact_path: '', base_version: BASE_VERSION,
       summary: summary ?? null, archive_size: archive.length, archive_sha256: createHash('sha256').update(archive).digest('hex'),
-      status: 'building', databases: '{}', preflight_report: null, created_at: Date.now() }
+      status: 'building', preflight_report: null, created_at: Date.now() }
     await this.db.transaction(async m => {
       await requireAgent(m, agentId)
       await m.getRepository(VersionEntity).insert(row)
@@ -78,31 +47,29 @@ export class VersionService {
     const checks: ProfileCheck[] = []
     let report: PreflightReport = { ok: false, logs: [] }
     try {
-      await mkdir(artifact, { recursive: true })
+      const source = join(staging, 'source')
+      await mkdir(source)
       const tarball = join(staging, 'profile.tgz')
       await writeFile(tarball, archive)
-      await extract({ file: tarball, cwd: artifact, strict: true, filter: (_path, entry) => {
+      await extract({ file: tarball, cwd: source, strict: true, filter: (_path, entry) => {
         if (entry.type !== 'File' && entry.type !== 'Directory') throw new Error('Profile archives may only contain files and directories')
         if (entry.path.split('/').some(part => ['node_modules', '.git'].includes(part))) return false
         return true
       } })
       stage = 'audit'
-      const audit = await auditProfile(artifact)
+      const audit = await auditProfile(source)
       checks.push(...audit.checks)
-      report.slots = audit.profile?.slots
       const boot: ProfileCheck = { id: 'ephemeral_boot', title: '隔离子进程启动审计', status: 'skipped', detail: '尚未启动' }
       checks.push(boot)
       const failed = checks.filter(c => c.status === 'failed')
       if (failed.length) throw new Error(failed.map(c => c.detail).join('\n'))
       stage = 'install'
-      const installed = await install(artifact)
+      const installed = await this.driver.install(source, artifact)
       buildLog = installed.log
       if (installed.code !== 0) throw new Error(`Profile install failed (${installed.code})`)
-      const runtimeDir = join(staging, 'profile')
-      await copyProfile(artifact, runtimeDir)
       stage = 'boot'
       const started = Date.now()
-      report = { ...report, ...await preflight(runtimeDir) }
+      report = await this.driver.preflight(artifact)
       boot.status = report.ok ? 'passed' : 'failed'
       boot.detail = report.error ?? `隔离启动通过，未连接数据库（${Date.now() - started}ms）`
     } catch (error) {
@@ -115,7 +82,7 @@ export class VersionService {
     }
     try {
       await this.db.transaction(m => m.getRepository(VersionEntity).update({ id: row.id }, { artifact_path: report.ok ? artifact : '', status: report.ok ? 'ready' : 'failed',
-        databases: JSON.stringify(report.slots ?? {}), preflight_report: JSON.stringify({
+        preflight_report: JSON.stringify({
           ...report, stage: report.ok ? 'ready' : stage, checks, buildLog, durationMs: Date.now() - start,
         }) }))
       ready = report.ok

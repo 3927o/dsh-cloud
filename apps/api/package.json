@@ -17,7 +17,8 @@
     "fastify": "^5.12.5",
     "typeorm": "1.1.2",
     "tar": "^8.1.7",
-    "@dsh-cloud/profile-base": "0.2.3-alpha.3-1",
-    "@dsh-cloud/platform": "*"
+    "@dsh-cloud/platform": "*",
+    "@dsh-cloud/platform-database": "*",
+    "@dsh-cloud/runtime-driver": "*"
   }
 }

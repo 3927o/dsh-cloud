@@ -1,8 +1,7 @@
-import { readFile, readdir, cp, symlink } from 'node:fs/promises'
+import { readFile, readdir } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join, relative } from 'node:path'
 import { isScalar, LineCounter, parse, parseDocument, visit } from 'yaml'
-import type { DatabaseSlots } from '@dsh-cloud/profile-base'
 
 const require = createRequire(import.meta.url)
 const base = require('@dsh-cloud/profile-base/package.json') as { version: string; dependencies: Record<string, string> }
@@ -10,28 +9,10 @@ export const BASE_VERSION = base.version
 export const DSH_VERSION = base.dependencies['@deepseek-ai/dsh-agent']!
 const forbidden = /^(pg|postgres|mysql|mysql2|better-sqlite3|sqlite3|mariadb|oracledb|tedious|@libsql\/client)$|^@deepseek-ai\/dsh-(session-persistence-.+|credentials-local|database.*)$/
 
-export async function copyProfile(source: string, target: string): Promise<void> {
-  await cp(source, target, { recursive: true, filter: path => !['node_modules', '.git'].includes(path.split(/[\\/]/).at(-1)!) })
-  await symlink(join(source, 'node_modules'), join(target, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
-}
-
-export function databaseSlots(value: unknown): DatabaseSlots {
-  if (value === undefined) return {}
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('dshCloud.databases must be an object')
-  for (const [slot, declaration] of Object.entries(value)) {
-    if (!/^[a-z][a-z0-9_-]{0,63}$/.test(slot) || !declaration || typeof declaration !== 'object' || Array.isArray(declaration)
-      || Object.keys(declaration).some(key => key !== 'readonly')
-      || ('readonly' in declaration && typeof declaration.readonly !== 'boolean')) throw new Error(`Invalid database slot: ${slot}`)
-  }
-  return value as DatabaseSlots
-}
-
-export async function readProfile(dir: string) {
+async function readProfile(dir: string) {
   const manifest = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'))
   if (manifest.dependencies?.['@dsh-cloud/profile-base'] !== BASE_VERSION
     || !manifest.dsh?.profile?.bundles?.includes('@dsh-cloud/profile-base')) throw new Error(`Profile must use @dsh-cloud/profile-base ${BASE_VERSION}`)
-  const slots = databaseSlots(manifest.dshCloud?.databases)
-  return { manifest, slots }
 }
 
 const modelPlugin = /^@deepseek-ai\/dsh-(?:agent-default-model|llm(?:-.*)?|deepseek-auth)$/
@@ -64,9 +45,8 @@ export async function auditProfile(dir: string) {
   const unsafe: string[] = []
   const duplicates: string[] = []
   let scanned = 0
-  let profile: Awaited<ReturnType<typeof readProfile>> | undefined
   let graph = false
-  try { profile = await readProfile(dir) }
+  try { await readProfile(dir) }
   catch (error) { issues.push(describe(error)) }
   try {
     const lock = parse(await readFile(join(dir, 'pnpm-lock.yaml'), 'utf8'))
@@ -120,12 +100,12 @@ export async function auditProfile(dir: string) {
     { id: 'yaml_no_env', title: 'YAML 安全审计', status: unsafe.length ? 'failed' : 'passed',
       detail: unsafe.length ? 'process.env · ' + unsafe.join(', ') : `已扫描 ${scanned} 个 YAML 文件` },
   ]
-  return { profile, versions, checks }
+  return { versions, checks }
 }
 
 export async function inspectProfile(dir: string) {
-  const { profile, versions, checks } = await auditProfile(dir)
+  const { versions, checks } = await auditProfile(dir)
   const failed = checks.find(c => c.status === 'failed')
   if (failed) throw new Error(failed.detail)
-  return { ...profile!, versions }
+  return versions
 }

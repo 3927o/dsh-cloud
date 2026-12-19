@@ -1,5 +1,5 @@
 import { isModelRef, PlatformError } from '@dsh-cloud/platform'
-import { requireAgent, type CredentialRepository } from '@dsh-cloud/database'
+import { requireAgent, type CredentialRepository } from '@dsh-cloud/platform-database'
 
 export function listCredentials(credentials: CredentialRepository, agentId: string) {
   return credentials.db.read(async m => {

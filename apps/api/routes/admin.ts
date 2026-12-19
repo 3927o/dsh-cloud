@@ -22,9 +22,7 @@ const databaseConfig = { type: 'object', required: ['type', 'url'], additionalPr
 const binding = { type: 'object', required: ['config'], additionalProperties: false, properties: {
   readonly: { type: 'boolean' }, config: databaseConfig,
 } }
-const sessionBinding = { type: 'object', required: ['config'], additionalProperties: false, properties: {
-  config: { anyOf: [{ const: null }, databaseConfig] },
-} }
+const sessionBinding = { type: 'object', required: ['config'], additionalProperties: false, properties: { config: databaseConfig } }
 const agentBody = { type: 'object', minProperties: 1, additionalProperties: false, properties: {
   name: { type: 'string', minLength: 1 }, description: { type: 'string', nullable: true },
 } }
@@ -46,7 +44,7 @@ export async function adminRoutes(server: FastifyInstance, options: AdminOptions
   server.post<{ Body: { name: string; description?: string } }>('/agents', {
     schema: { body: { ...agentBody, required: ['name'] } },
   }, async request => {
-    const agent = await createAgent(options, request.body.name, request.body.description)
+    const agent = await createAgent(db, request.body.name, request.body.description)
     return (await listAgents(db, agent.id))[0]
   })
   server.patch<{ Params: AgentParams; Body: { name?: string; description?: string | null } }>('/agents/:id', {
@@ -96,15 +94,15 @@ export async function adminRoutes(server: FastifyInstance, options: AdminOptions
     await setCredential(credentials, request.params.id, request.params.ref)
     return reply.code(204).send()
   })
-  server.get<{ Params: AgentParams }>('/agents/:id/session-database', request => getSessionDatabase(options, request.params.id))
+  server.get<{ Params: AgentParams }>('/agents/:id/session-database', request => getSessionDatabase(credentials, request.params.id))
   server.post<{ Params: AgentParams; Body: SessionBinding | null }>('/agents/:id/session-database/test', {
     preValidation: async request => { request.body ??= null },
     schema: { body: { anyOf: [{ const: null }, sessionBinding] } },
-  }, request => testSessionDatabase(options, request.params.id, request.body))
+  }, request => testSessionDatabase(credentials, request.params.id, request.body))
   server.put<{ Params: AgentParams; Body: SessionBinding }>('/agents/:id/session-database', {
     schema: { body: sessionBinding },
   }, async (request, reply) => {
-    await setSessionDatabase(options, request.params.id, request.body)
+    await setSessionDatabase(credentials, request.params.id, request.body)
     return reply.code(204).send()
   })
   server.get<{ Params: AgentParams }>('/agents/:id/databases', request => listDatabases(credentials, request.params.id))

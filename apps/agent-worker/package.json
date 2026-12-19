@@ -4,20 +4,14 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@deepseek-ai/cordis": "4.2.0-alpha.2",
-    "@deepseek-ai/dsh-agent": "0.2.3-alpha.3",
-    "@deepseek-ai/dsh-app-boot": "0.2.3-alpha.3",
     "@deepseek-ai/dsh-credentials": "0.2.3-alpha.3",
-    "@deepseek-ai/dsh-llm": "0.2.3-alpha.3",
-    "@deepseek-ai/dsh-llm-pi-ai": "0.2.3-alpha.3",
-    "@deepseek-ai/dsh-session": "0.2.3-alpha.3",
-    "@deepseek-ai/dsh-session-persistence": "0.2.3-alpha.3",
     "@dsh-cloud/config": "*",
     "@dsh-cloud/contracts": "*",
-    "@dsh-cloud/database": "*",
     "@dsh-cloud/database-client": "*",
+    "@dsh-cloud/platform-database": "*",
+    "@dsh-cloud/platform": "*",
     "@dsh-cloud/queue": "*",
-    "@dsh-cloud/profile-base": "0.2.3-alpha.3-1",
-    "@dsh-cloud/platform": "*"
+    "@dsh-cloud/runtime-driver": "*",
+    "ws": "8.23.2"
   }
 }

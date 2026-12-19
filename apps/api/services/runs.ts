@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
-import { lockAgent, requireSession, OutboxRepository, RunRepository, toSnapshot } from '@dsh-cloud/database'
+import { lockAgent, requireSession, requireSessionDatabase, OutboxRepository, RunRepository, toSnapshot } from '@dsh-cloud/platform-database'
 import type { DatabaseAccess } from '@dsh-cloud/database-client'
 import { PlatformError } from '@dsh-cloud/platform'
 import { isTerminalRun, type RunAccepted, type RunRequest } from '@dsh-cloud/contracts'
@@ -25,6 +25,7 @@ export class RunService {
         }
         return { runId: existing.id }
       }
+      await requireSessionDatabase(manager, agentId)
       if (!agent.active_version_id) throw new PlatformError(409, 'Agent has no active version')
       if (await runs.hasActive(sessionId)) throw new PlatformError(409, 'SESSION_BUSY')
       const id = randomUUID()

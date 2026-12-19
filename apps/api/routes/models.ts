@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import { protocols, providerPattern, reasoningLevels, type ModelSelection, type ProviderUpdate } from '@dsh-cloud/contracts'
-import type { CredentialRepository } from '@dsh-cloud/database'
+import type { CredentialRepository } from '@dsh-cloud/platform-database'
 import { listModels, modelCatalog, setDefaultModel, setProvider } from '../services/models.ts'
 
 const provider = { type: 'string', pattern: providerPattern }

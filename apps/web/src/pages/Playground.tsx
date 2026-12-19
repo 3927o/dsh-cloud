@@ -27,7 +27,7 @@ function Conversation({ agent, visible, reset }: { agent: Agent; visible: boolea
         <MessageSquarePlus />新会话
       </button>}
     </PageHeader>
-    {!agent.activeVersionId ? <EmptyState icon={Layers} title="还没有激活的版本" hint="上传 Profile 并激活预检通过的版本后，即可开始调试。">
+    {!agent.activeVersionId ? <EmptyState icon={Layers} title="还没有激活的版本" hint="上传 Profile、配置会话库并激活预检通过的版本后，即可开始调试。">
       <Link className="btn btn-primary" to={'/versions/' + agent.id}>前往版本管理</Link></EmptyState>
       : <Session agent={agent} chat={chat} />}
   </div>
@@ -42,7 +42,7 @@ function Session({ agent, chat }: { agent: Agent; chat: Chat }) {
     onSuccess: () => cache.invalidateQueries(),
   })
   if (keys.error || keys.isPending) return <Feedback error={keys.error} />
-  const key = keys.data.find(item => item.key)?.key
+  const key = keys.data[0]?.key
   if (!key) return <EmptyState icon={KeyRound} title="需要可用的 API Key"
     hint="调试将通过 /v1 调用当前 Agent。生成的密钥可以在运行配置中查看或吊销。">
     <button className="btn btn-primary" disabled={issue.isPending} onClick={() => issue.mutate()}>
