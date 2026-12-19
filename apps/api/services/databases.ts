@@ -1,14 +1,14 @@
 import type { CredentialRecord } from '@deepseek-ai/dsh-credentials/types'
 import { lockAgent, requireAgent, workerVersions, type CredentialRepository } from '@dsh-cloud/database'
 import { platformDrivers } from '@dsh-cloud/database/drivers'
-import type { EntityManager, ServerDatabaseConfig } from '@dsh-cloud/database-client'
-import { businessBinding, databaseKey, databaseRecord, databaseSlot, PlatformError } from '@dsh-cloud/platform'
+import type { DatabaseConfig, EntityManager } from '@dsh-cloud/database-client'
+import { databaseCredential, databaseKey, databaseRecord, databaseSlot, PlatformError } from '@dsh-cloud/platform'
 import type { DatabaseSlots } from '@dsh-cloud/profile-base'
 
 async function binding(credentials: CredentialRepository, agentId: string, slot: string, manager?: EntityManager) {
   const record = await credentials.get<CredentialRecord>(agentId, databaseKey(slot), manager)
   if (!record) throw new PlatformError(404, 'Database slot not found')
-  return businessBinding(record, slot)
+  return databaseCredential(record)
 }
 
 export function listDatabases(credentials: CredentialRepository, agentId: string) {
@@ -19,7 +19,7 @@ export function listDatabases(credentials: CredentialRepository, agentId: string
     const rows = await credentials.list<CredentialRecord>(m, agentId, 'database')
     return rows.map(({ key, value, updatedAt }) => {
       const slot = databaseSlot(key)
-      const { config, readonly } = businessBinding(value, slot)
+      const { config, readonly } = databaseCredential(value)
       const declaredReadonly = !!active?.slots[slot]?.readonly
       const url = new URL(config.url)
       const target = (url.username ? url.username + '@' : '') + url.host + url.pathname
@@ -30,7 +30,7 @@ export function listDatabases(credentials: CredentialRepository, agentId: string
   })
 }
 
-export async function testDatabase(credentials: CredentialRepository, agentId: string, slot: string, input?: { config: ServerDatabaseConfig; readonly?: boolean } | null) {
+export async function testDatabase(credentials: CredentialRepository, agentId: string, slot: string, input?: { config: DatabaseConfig; readonly?: boolean } | null) {
   const { config, readonly = false } = input ?? await binding(credentials, agentId, slot)
   const start = Date.now()
   try {
@@ -51,7 +51,7 @@ export function editDatabase(credentials: CredentialRepository, agentId: string,
   })
 }
 
-export function setDatabase(credentials: CredentialRepository, agentId: string, slot: string, config?: ServerDatabaseConfig, readonly = false) {
+export function setDatabase(credentials: CredentialRepository, agentId: string, slot: string, config?: DatabaseConfig, readonly = false) {
   return credentials.db.transaction(async m => {
     await lockAgent(m, agentId)
     const address = { owner_id: agentId, kind: 'database', key: databaseKey(slot) } as const

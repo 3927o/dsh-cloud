@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import type { ServerDatabaseConfig } from '@dsh-cloud/database-client'
+import type { DatabaseConfig } from '@dsh-cloud/database-client'
 import { PlatformError } from '@dsh-cloud/platform'
 import { BASE_VERSION, DSH_VERSION } from '@dsh-cloud/platform/profiles'
 import { listAgents, listVersions } from '../services/console.ts'
@@ -12,7 +12,7 @@ import { modelRoutes } from './models.ts'
 export const maxUploadBytes = 64 * 1024 * 1024
 type AgentParams = { id: string }
 type SlotParams = AgentParams & { slot: string }
-type Binding = { config: ServerDatabaseConfig; readonly?: boolean }
+type Binding = { config: DatabaseConfig; readonly?: boolean }
 const poolSize = { type: 'integer', minimum: 1 }
 const binding = { type: 'object', required: ['config'], additionalProperties: false, properties: {
   readonly: { type: 'boolean' },

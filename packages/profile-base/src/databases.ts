@@ -1,8 +1,8 @@
 import type {} from '@deepseek-ai/cordis'
 
 export interface DatabaseQuery {
-  readonly type: 'postgres' | 'mysql' | 'sqlite'
-  /** Native driver placeholders: $1 for PostgreSQL, ? for MySQL and SQLite. */
+  readonly type: 'postgres' | 'mysql'
+  /** Native driver placeholders: $1 for PostgreSQL, ? for MySQL. */
   query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]>
   /** Number of rows affected by a write. */
   execute(sql: string, params?: unknown[]): Promise<number>
@@ -10,7 +10,7 @@ export interface DatabaseQuery {
 
 export interface DatabaseConnection {
   query: DatabaseQuery['query']
-  readonly type: 'postgres' | 'mysql' | 'sqlite'
+  readonly type: 'postgres' | 'mysql'
   readonly readonly: boolean
   read<T>(fn: (tx: DatabaseQuery) => Promise<T>): Promise<T>
   transaction<T>(fn: (tx: DatabaseQuery) => Promise<T>): Promise<T>

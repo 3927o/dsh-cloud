@@ -54,7 +54,7 @@ export class DatabasePool {
     const release = () => {
       if (released) return
       released = true
-      if (--entry.users || this.closed || resolved.keepAlive) return
+      if (--entry.users || this.closed) return
       entry.timer = setTimeout(() => {
         this.entries.delete(key)
         void client.close().catch(error => console.warn('Idle database close failed', error))

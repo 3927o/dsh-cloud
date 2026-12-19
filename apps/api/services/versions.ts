@@ -90,7 +90,7 @@ export class VersionService {
       const audit = await auditProfile(artifact)
       checks.push(...audit.checks)
       report.slots = audit.profile?.slots
-      const boot: ProfileCheck = { id: 'ephemeral_boot', title: '隔离子进程临时库启动审计', status: 'skipped', detail: '尚未启动' }
+      const boot: ProfileCheck = { id: 'ephemeral_boot', title: '隔离子进程启动审计', status: 'skipped', detail: '尚未启动' }
       checks.push(boot)
       const failed = checks.filter(c => c.status === 'failed')
       if (failed.length) throw new Error(failed.map(c => c.detail).join('\n'))
@@ -104,7 +104,7 @@ export class VersionService {
       const started = Date.now()
       report = { ...report, ...await preflight(runtimeDir) }
       boot.status = report.ok ? 'passed' : 'failed'
-      boot.detail = report.error ?? `隔离启动通过，未连接业务库（${Date.now() - started}ms）`
+      boot.detail = report.error ?? `隔离启动通过，未连接数据库（${Date.now() - started}ms）`
     } catch (error) {
       report.error = error instanceof Error ? error.message : String(error)
       const boot = checks.find(c => c.id === 'ephemeral_boot')

@@ -67,7 +67,7 @@ export class SessionStore {
       })
     } catch (error) {
       const code = (error as { driverError?: { code?: string } }).driverError?.code
-      if (['23505', 'ER_DUP_ENTRY', 'SQLITE_CONSTRAINT_PRIMARYKEY', 'SQLITE_CONSTRAINT_UNIQUE'].includes(code ?? '')) throw new SessionAlreadyExistsError(header.id)
+      if (code === '23505' || code === 'ER_DUP_ENTRY') throw new SessionAlreadyExistsError(header.id)
       throw error
     }
   }

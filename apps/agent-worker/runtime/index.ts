@@ -8,7 +8,7 @@ import type { AgentExecutor, AgentRuntimeEvent } from './events.ts'
 import { mountModels } from '../plugins/models.ts'
 import { auditHost, prepareHost, type HostConfig } from './host.ts'
 
-export interface AgentRuntimeConfig extends HostConfig {
+export type AgentRuntimeConfig = HostConfig & {
   profileDir: string
   onLog?: (level: 'warn' | 'error', message: string) => void
 }
@@ -31,7 +31,7 @@ export class AgentRuntime implements AgentExecutor {
       },
     })
     try {
-      await auditHost(this.ctx)
+      await auditHost(this.ctx, this.config)
       this.models = await mountModels(this.ctx)
     } catch (error) { await this.dispose(); throw error }
   }

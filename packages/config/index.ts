@@ -8,11 +8,14 @@ export function loadEnvironment(): void {
   if (envFile && existsSync(envFile)) process.loadEnvFile(envFile)
 }
 export function databaseConfig(): DatabaseConfig {
-  const type = process.env.DATABASE_TYPE || 'sqlite'
-  if (type === 'sqlite') return { type, path: resolve(process.env.DATABASE_PATH || resolve(rootDir, 'data/dsh-cloud.sqlite')) }
+  const type = process.env.DATABASE_TYPE || 'postgres'
   if (type !== 'postgres' && type !== 'mysql') throw new Error(`Unsupported database type: ${type}`)
   const url = process.env.DATABASE_URL
   if (!url) throw new Error(`DATABASE_URL is required for ${type}`)
+  const protocol = URL.parse(url)?.protocol
+  if (type === 'postgres' ? protocol !== 'postgres:' && protocol !== 'postgresql:' : protocol !== 'mysql:') {
+    throw new Error(`DATABASE_URL must match DATABASE_TYPE (${type})`)
+  }
   return { type, url, poolSize: Number(process.env.DATABASE_POOL_SIZE || 10) }
 }
 export function redisConfig() {

@@ -99,7 +99,8 @@ export default class DatabaseSessionPersistence extends SessionPersistence {
   async list(options?: SessionPersistenceListOptions) {
     this.assertOpen()
     options?.signal?.throwIfAborted()
-    return new SessionStore(this.database).list(await this.scope.ids())
+    const ids = await this.scope.ids()
+    return ids.length ? new SessionStore(this.database).list(ids) : []
   }
 
   async flush(): Promise<void> {

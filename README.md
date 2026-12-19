@@ -29,7 +29,7 @@
 
 - **宿主统一管理服务**　宿主为 Profile 注入 `sessionPersistence`、`credentials` 和 `databases`，并在启动时检查服务是否被覆盖。当前阶段只应运行可信 Profile，插件可以读取所属 Agent 的数据库和模型凭据。
 - **按 Agent 配置模型**　在「运行配置 → 模型」管理连接和可选模型。业务 API 与 Playground 可以在同一会话中切换模型，换网关或轮换密钥无需重新发布 Profile。
-- **上传即预检**：上传 `.tgz` 后自动以 `--frozen-lockfile --ignore-scripts` 安装依赖、静态校验依赖树与规则，再拉起独立隔离子进程用临时 SQLite 实跑启动审计；只有 `ready` 版本才允许激活。
+- **上传即预检**　上传 `.tgz` 后，平台先做静态校验，再以 `--frozen-lockfile --ignore-scripts` 安装依赖。独立子进程执行启动审计，不连接数据库。预检时凭据和会话列表为空，写入或删除凭据会报错。只有 `ready` 版本才允许激活。
 - **按版本隔离与平滑切换**：每个 `(agentId, versionId)` 运行独立 Worker 进程，版本升级或回滚时，旧版本自动排空已受理的排队/运行中任务后优雅退出，新请求立即路由至新版本。
 - **高可靠执行与流式观测**：事务 Outbox 保证提交与入队不丢任务；同会话串行互斥 + `requestId` 幂等；支持排队/运行中实时取消；SSE 支持 `Last-Event-ID` / `?after=` 断线续传。
 
@@ -38,9 +38,9 @@
 ```mermaid
 flowchart LR
     Caller["业务调用方 / 管理后台"] -->|HTTP / SSE| API["apps/api<br/>鉴权 · 会话 · Run · 构建预检"]
-    API -->|事务写入 runs & run_outbox| BizDB[("平台业务库<br/>PG / SQLite / MySQL")]
+    API -->|事务写入 runs & run_outbox| BizDB[("平台业务库<br/>PostgreSQL / MySQL")]
     API -->|OutboxDispatcher 派发| Redis[("Redis<br/>BullMQ 版本队列 + 取消频道")]
-    API -.->|独立子进程预检| Preflight["preflight.ts<br/>临时库实跑启动审计"]
+    API -.->|独立子进程预检| Preflight["preflight.ts<br/>无数据库连接的启动审计"]
 
     Sup["apps/supervisor<br/>1s 对账 · 退避重启 · 排空退出"] -->|轮询活跃/排空版本| BizDB
     Sup -->|fork + IPC drain/shutdown| Worker["apps/agent-worker<br/>按 (agentId, versionId) 隔离"]
@@ -82,7 +82,7 @@ flowchart LR
 - `packages/platform` 提供加解密、数据库与模型凭据格式和键名规则、Profile 静态检查等共享能力。
 - `packages/database` 按 `platform` 和 `session` 组织实体与仓储，`migrations` 管理数据库升级。
 - `packages/database-client` 提供驱动注册表、统一 SQL 接口和连接池，按引擎、目标配置与只读标志复用连接。
-- `packages/database-driver-postgres`、`packages/database-driver-mysql` 和 `packages/database-driver-sqlite` 分别管理引擎依赖、事务、只读访问与建表锁。
+- `packages/database-driver-postgres` 和 `packages/database-driver-mysql` 分别管理引擎依赖、事务、只读访问与建表锁。
 - `packages/queue`：BullMQ 队列发布/消费封装与 Redis 取消频道。
 - `packages/config` & `packages/contracts`：环境变量加载与跨进程契约类型。
 - `examples/echo-agent` 是最小 Profile。联调时在 Worker 所在机器运行 `node examples/echo-server.ts`，在模型页添加 `echo` 连接，选 OpenAI Chat Completions，地址填 `http://127.0.0.1:8099/v1`，使用任意临时非空密钥，将 `echo-1` 添加为默认模型。示例服务只监听本机，不校验密钥。
@@ -100,7 +100,7 @@ flowchart LR
 - **Node.js 24+**
 - **pnpm**（已验证版本 `12.23.0`，用于安装上传的 Profile）
 - **Redis**（BullMQ 任务队列与取消通知频道）
-- **关系型数据库** 平台库和会话库支持 PostgreSQL、SQLite、MySQL。Agent 业务数据库槽位只支持 PostgreSQL 和 MySQL。
+- **关系型数据库** 平台库、会话库和 Agent 业务库只支持 PostgreSQL 和 MySQL。新建 Agent 默认使用平台库保存会话。
 
 #### 2. 安装、构建与自检
 
@@ -109,12 +109,14 @@ npm ci
 npm run build
 npm run profiles:prepare
 npm run check
+node --test scripts/*.test.ts
 npm run smoke
 ```
 
 - `npm run profiles:prepare`：打包本地 `packages/profile-base` 生成 tarball 并放入 `examples/echo-agent/vendor/`，同时更新示例的 `pnpm-lock.yaml`（待基础包发布至 npm 后可移除示例中的 override）。
+- 运行测试和冒烟检查需要本机 Docker。两条命令自动启动临时 `postgres:17-alpine` 容器，每个用例独立建库，结束后移除容器。它们不使用部署配置，平台运行和上传预检也不依赖 Docker。
 - `node --test scripts/*.test.ts` 验证凭据迁移、Agent 隔离、事务更新、业务库绑定和连接回收。
-- `npm run smoke` 使用独立的临时 SQLite 平台库和会话库，进程内直接派发 Outbox 任务，无需 Redis。覆盖预检隔离、Worker 重启后续聊、API 历史读取、幂等冲突、并发互斥与 SSE 续传。
+- `npm run smoke` 在临时 PostgreSQL 实例中分开创建平台库和会话库，进程内直接派发 Outbox 任务，无需 Redis。覆盖预检隔离、Worker 重启后续聊、API 历史读取、幂等冲突、并发互斥与 SSE 续传。
 
 #### 3. 环境变量配置
 
@@ -124,9 +126,8 @@ npm run smoke
 |---|---|---|---|
 | `PLATFORM_MASTER_KEY` | 是 | 无 | 随机 32 字节 Base64，用于加密/解密数据库中的凭据和业务库连接串。**重启与多实例必须保持一致**。 |
 | `PLATFORM_ADMIN_KEY` | 是 | 无 | 管理接口 `/admin/*` 的 Bearer Token。 |
-| `DATABASE_TYPE` | 否 | `sqlite` | 平台业务库类型：`sqlite` \| `postgres` \| `mysql`。 |
-| `DATABASE_PATH` | 否 | `data/dsh-cloud.sqlite` | `DATABASE_TYPE=sqlite` 时的库文件路径。 |
-| `DATABASE_URL` | PG/MySQL 必填 | 无 | PostgreSQL 或 MySQL 连接串。 |
+| `DATABASE_TYPE` | 否 | `postgres` | 平台库引擎，可选 `postgres` 或 `mysql`。 |
+| `DATABASE_URL` | 是 | 无 | 与所选引擎匹配的 PostgreSQL 或 MySQL 连接串，包含数据库名。 |
 | `DATABASE_POOL_SIZE` | 否 | `10` | PG/MySQL 连接池大小。 |
 | `REDIS_URL` | 否 | `redis://127.0.0.1:6379` | Redis 连接地址。 |
 | `PROFILE_ARTIFACTS_DIR` | 否 | `data/profiles` | 已安装 Profile 产物存放目录。**API 与 Supervisor 必须共用同一目录**。 |
@@ -136,7 +137,7 @@ npm run smoke
 | `CORS_ORIGINS` | 否 | 空 | 允许跨域的 Origin，逗号分隔。 |
 | `DSH_CLOUD_ENV_FILE` | 否 | 项目根目录 `.env` | 可选，指定自定义环境变量文件路径。 |
 
-**默认会话库**　创建 Agent 时，平台在同一事务中将平台库的连接配置加密写入该 Agent 的 `database/sessions`。每个 Agent 有独立的凭据，默认共用同一个物理数据库。平台通过 `agent_sessions` 判断会话归属。API 和持久化插件都只允许访问当前 Agent 的会话。
+**默认会话库**　使用 PostgreSQL 时只需提供 `DATABASE_URL`。使用 MySQL 时另设 `DATABASE_TYPE=mysql`。无需单独配置会话库。创建 Agent 时，平台在同一事务中将平台库的连接配置加密写入该 Agent 的 `database/sessions`。每个 Agent 有独立的凭据，默认共用同一个物理数据库。平台通过 `agent_sessions` 判断会话归属。API 和持久化插件都只允许访问当前 Agent 的会话。
 
 **会话库配置生效时机**　每次 API 查询历史，或 Worker 创建、打开、查询会话时，都会读取当前 Agent 的凭据。已打开的会话句柄在关闭前继续使用原库。换库不会迁移历史数据，重开会话也不会按会话 ID 回查旧库。API 和 Worker 各自复用连接池，空闲一分钟后回收。
 
@@ -177,6 +178,7 @@ npm run start:supervisor
 - **配置生效时机**：
   - 服务密钥在下次解析时生效。Worker 启动和每个 Run 开始时同步目录，每次模型调用准备时刷新目标连接。已准备的请求使用原配置，若取密钥时地址已变或授权已撤销，请求会失败。
   - 业务库绑定变更：在 Worker 启动时建立连接池，**需重启对应 Worker 生效**。
+- **旧文件库**　平台不再读取 `DATABASE_PATH`。原有文件不会自动迁移或删除。需要保留历史数据时，请先备份并迁入 PostgreSQL 或 MySQL，再更新连接配置。
 - **数据库升级**　升级前停止旧进程。备份平台库并沿用原 `PLATFORM_MASTER_KEY`。v5 将旧密钥、插件记录和数据库绑定迁入 `credentials`，写入成功后移除旧表。v6 将原平台会话库凭据复制给已有 Agent，随后删除全局记录。中断后可重试，已写入的会话凭据会保留。若没有旧凭据则使用平台库配置。历史会话留在原库。键冲突时需要先处理冲突再重试。早期仅通过环境变量配置的独立会话库不会自动接入。v1 历史数据仍归入 `legacy` Agent。
 - **模型升级**　v7 在 `runs` 增加可空的 `model`，旧 Run 留空。若旧凭据占用 `dsh-cloud-models/`、`dsh-cloud/default-model` 或 `DSH_CLOUD_MODEL_` 前缀的字符串引用，先迁走冲突项。升级前排空任务并备好移除模型插件的 Profile。先启动 API，为每个 Agent 配置连接、模型与默认值，尽量沿用原 ID，再上传并激活迁移后的版本，最后启动 Supervisor。旧会话无需改写，找不到原模型时显式指定新模型。
 
@@ -301,7 +303,7 @@ export function apply(ctx: Context): void {
 }
 ```
 
-- **业务库绑定** 仅支持 PostgreSQL 和 MySQL。已有的 SQLite 槽位会显示为未绑定，原文件不变。请先迁移数据，再用同名槽位绑定新库。
+- **业务库绑定** 仅支持 PostgreSQL 和 MySQL。
 - **上传预检** 插件初始化时可以获取已声明的槽位。预检提供只读的 PostgreSQL 类型占位句柄，不建立业务库连接，调用 `query()`、`read()` 或 `transaction()` 会报错。把业务查询放在工具执行阶段。
 - **数据库只读约束** Profile 声明或管理员绑定任一侧为 `readonly: true` 即为只读。只读句柄调用 `transaction()` 会直接报错，查询在只读事务中执行。
 - **Run Context 隔离**：`context` 仅通过进程内 `WeakMap` 绑定在当前 Agent 对象内存中，下一轮不继承，也不进入模型消息或 SSE 事件流（平台 `runs.context` 仅用于在队列调度时传递给 Worker）。
@@ -315,7 +317,7 @@ export function apply(ctx: Context): void {
 3. **禁止本地目录链接**：`pnpm-lock.yaml` 不允许包含本地目录链接依赖（`link:`）。
 4. **禁止 YAML 引用环境变量**：任何 `.yml` / `.yaml`（除 `pnpm-lock.yaml`）中不能出现 `process.env`。
 5. **禁止覆盖宿主服务**：插件不能覆盖 `sessionPersistence`、`credentials`、`databases`，也不能挂载旧版根 `database` 服务。
-6. **模型由平台装配**。删除 Profile 中的模型适配器、对应鉴权插件和 `dsh-agent-default-model`，同步清理不用的依赖并重新生成锁文件。预检会标出重复声明的 YAML 文件和行号，并在临时凭据环境中检查实际注册的连接。允许模型目录为空。
+6. **模型由平台装配**。删除 Profile 中的模型适配器、对应鉴权插件和 `dsh-agent-default-model`，同步清理不用的依赖并重新生成锁文件。预检会标出重复声明的 YAML 文件和行号，并检查实际注册的连接。允许模型目录为空。
 7. **无安装期脚本**：平台安装使用 `pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile`，请勿依赖需要执行 `postinstall` 的原生模块。
 
 #### 6. 本地启动与调试

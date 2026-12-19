@@ -15,7 +15,6 @@
     "@dsh-cloud/database-client": "*",
     "@dsh-cloud/database-driver-postgres": "*",
     "@dsh-cloud/database-driver-mysql": "*",
-    "@dsh-cloud/database-driver-sqlite": "*",
     "typeorm": "1.1.2"
   }
 }

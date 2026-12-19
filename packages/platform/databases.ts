@@ -1,5 +1,5 @@
 import { credentialKey, type CredentialRecord, type GrantRecord } from '@deepseek-ai/dsh-credentials'
-import type { DatabaseConfig, ServerDatabaseConfig } from '@dsh-cloud/database-client'
+import type { DatabaseConfig } from '@dsh-cloud/database-client'
 
 export const SESSION_CREDENTIAL = credentialKey('database', 'sessions')
 const databaseScope = 'databases'
@@ -18,7 +18,6 @@ export function databaseSlot(key: string) {
 }
 
 export interface DatabaseCredential { config: DatabaseConfig; readonly: boolean }
-export interface BusinessBinding extends DatabaseCredential { config: ServerDatabaseConfig }
 
 export function databaseRecord(config: DatabaseConfig, readonly = false): GrantRecord {
   return { kind: 'grant', payload: { config, readonly } satisfies DatabaseCredential }
@@ -26,12 +25,8 @@ export function databaseRecord(config: DatabaseConfig, readonly = false): GrantR
 
 export function databaseCredential(record: CredentialRecord | undefined): DatabaseCredential {
   if (record?.kind !== 'grant') throw new Error('Missing database credential')
-  return record.payload as DatabaseCredential
-}
-
-export function businessBinding(record: CredentialRecord | undefined, slot: string): BusinessBinding {
-  if (!record) throw new Error(`Database slot is not bound: ${slot}`)
-  const { config, readonly } = databaseCredential(record)
-  if (config.type === 'sqlite') throw new Error(`Expected a server database for slot: ${slot}`)
-  return { config, readonly }
+  const binding = record.payload as DatabaseCredential
+  // Archived file bindings can still exist under the same credential key.
+  if (!binding.config.url) throw new Error('Database credential requires a connection URL')
+  return binding
 }

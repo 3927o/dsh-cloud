@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { test } from 'node:test'
+import { after, test } from 'node:test'
+import { startTestPostgres } from './smoke.ts'
 import { DatabasePool } from '@dsh-cloud/database-client'
 import { platformDrivers } from '@dsh-cloud/database/drivers'
 import { sessionModels } from '@dsh-cloud/database/session'
 
+const postgres = startTestPostgres()
+after(postgres.close)
+
 test('all slots expose the same SQL transaction and roll back failed writes', async () => {
-  const target = { config: { type: 'sqlite' as const, path: ':memory:' }, readonly: false }
   for (const models of [undefined, sessionModels]) {
+    const target = { config: postgres.database(), readonly: false }
     const pool = new DatabasePool(platformDrivers, models)
     try {
       await pool.use(target, async db => {
@@ -17,7 +18,7 @@ test('all slots expose the same SQL transaction and roll back failed writes', as
         await db.query('CREATE TABLE items (id INTEGER)')
         await assert.rejects(db.transaction(async tx => {
           assert.equal('getRepository' in tx, false)
-          assert.equal(await tx.execute('INSERT INTO items VALUES (?)', [1]), 1)
+          assert.equal(await tx.execute('INSERT INTO items VALUES ($1)', [1]), 1)
           assert.deepEqual(await tx.query('SELECT id FROM items'), [{ id: 1 }])
           throw new Error('rollback')
         }), /rollback/)
@@ -28,17 +29,13 @@ test('all slots expose the same SQL transaction and roll back failed writes', as
 })
 
 test('concurrent opens share initialization, retry failures and evict only idle targets', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'dsh-pool-'))
-  const target = { config: { type: 'sqlite' as const, path: join(dir, 'db.sqlite') }, readonly: false }
+  const target = { config: postgres.database(), readonly: false }
   let opens = 0
   const pool = new DatabasePool(platformDrivers, () => ({
     entities: [],
     async initialize() { if (++opens === 1) throw new Error('failed to initialize') },
   }))
-  t.after(async () => {
-    await pool.close()
-    await rm(dir, { recursive: true, force: true })
-  })
+  t.after(() => pool.close())
   t.mock.timers.enable({ apis: ['setTimeout'] })
   await assert.rejects(pool.acquire(target), /failed to initialize/)
   const [first, second] = await Promise.all([pool.acquire(target), pool.acquire(target)])

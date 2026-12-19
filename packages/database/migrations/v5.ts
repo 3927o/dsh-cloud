@@ -28,7 +28,7 @@ export async function migrateV5(runner: QueryRunner, secrets: SecretBox) {
     const key = kind === 'database' ? databaseKey(ref) : 'platform/sessions'
     const config = secrets.decrypt<DatabaseConfig>(ciphertext)
     // Preserve obsolete file credentials without advertising them as usable server bindings.
-    if (kind === 'database' && config.type === 'sqlite') kind = null
+    if (kind === 'database' && (config.type as string) === 'sqlite') kind = null
     return encryptedCredential(secrets, { owner_id, key, kind }, databaseRecord(config, !!readonly), updated_at)
   }
 

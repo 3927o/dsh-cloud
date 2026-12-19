@@ -3,12 +3,12 @@ import { randomBytes } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
-import { test, type TestContext } from 'node:test'
+import { after, test, type TestContext } from 'node:test'
+import { startTestPostgres } from './smoke.ts'
 import { Context } from '@deepseek-ai/cordis'
 import { credentialKey, credentialRef } from '@deepseek-ai/dsh-credentials'
 import { CredentialEntity, openPlatformDatabase, VersionEntity } from '@dsh-cloud/database'
-import { builtInDrivers } from '@dsh-cloud/database/drivers'
+import { builtInDrivers, platformDrivers } from '@dsh-cloud/database/drivers'
 import { databaseKey, databaseRecord, databaseSlot, resolveModelRef, SESSION_CREDENTIAL, SecretBox } from '@dsh-cloud/platform'
 import PlatformCredentials from '../apps/agent-worker/plugins/credentials.ts'
 import { registerDatabaseDrivers } from '../apps/agent-worker/plugins/database-drivers.ts'
@@ -18,10 +18,13 @@ import { listCredentials, setCredential } from '../apps/api/services/credentials
 import { editDatabase, listDatabases, setDatabase } from '../apps/api/services/databases.ts'
 import { VersionService } from '../apps/api/services/versions.ts'
 
+const postgres = startTestPostgres()
+after(postgres.close)
+
 const business = { type: 'postgres' as const, url: 'postgres://user:pass@localhost/business' }
 async function fixture(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-credentials-'))
-  const config = { type: 'sqlite' as const, path: join(dir, 'platform.sqlite') }
+  const config = postgres.database()
   const secrets = new SecretBox(randomBytes(32).toString('base64'))
   const clients: { close(): Promise<void> }[] = []
   const open = async () => {
@@ -33,38 +36,43 @@ async function fixture(t: TestContext) {
     await Promise.all(clients.map(client => client.close()))
     await rm(dir, { recursive: true, force: true })
   })
-  return { config, secrets, open }
+  const openLegacy = async () => {
+    const db = await platformDrivers.open(config)
+    clients.push(db)
+    return db
+  }
+  return { config, secrets, open, openLegacy, dir }
 }
 
 for (const version of [3, 4]) test(`v${version} migrates secrets, bindings and plugin records into one encrypted table`, async t => {
-  const { config, secrets, open } = await fixture(t)
-  const legacy = new DatabaseSync(config.path)
-  const session = version === 3 ? config : { type: 'sqlite' as const, path: 'custom.sqlite' }
+  const { config, secrets, open, openLegacy } = await fixture(t)
+  const legacy = await openLegacy()
+  const session = version === 3 ? config : postgres.database()
   const token = secrets.encrypt('profile-secret')
   const record = { kind: 'api-key', key: 'key' }
-  legacy.exec(`
+  await legacy.query(`
     CREATE TABLE dsh_cloud_schema_versions (name TEXT PRIMARY KEY, version INTEGER);
     INSERT INTO dsh_cloud_schema_versions VALUES ('business', ${version});
     CREATE TABLE agents (id TEXT PRIMARY KEY);
     INSERT INTO agents VALUES ('one');
     CREATE TABLE agent_credential_records (agent_id TEXT, key TEXT, kind TEXT, ciphertext TEXT, revision INTEGER);
   `)
-  legacy.prepare("INSERT INTO agent_credential_records VALUES ('one', 'example/auth', 'api-key', ?, 1)").run(secrets.encrypt(record))
+  await legacy.query("INSERT INTO agent_credential_records VALUES ('one', 'example/auth', 'api-key', $1, 1)", [secrets.encrypt(record)])
   if (version === 3) {
-    legacy.exec(`
+    await legacy.query(`
       CREATE TABLE agent_credentials (agent_id TEXT, ref TEXT, ciphertext TEXT, updated_at INTEGER);
       CREATE TABLE agent_databases (agent_id TEXT, slot TEXT, ciphertext TEXT, readonly INTEGER, updated_at INTEGER);
     `)
-    legacy.prepare("INSERT INTO agent_credentials VALUES ('one', 'sessions', ?, 1)").run(token)
-    legacy.prepare("INSERT INTO agent_databases VALUES ('one', 'sessions', ?, 1, 2)").run(secrets.encrypt(business))
+    await legacy.query("INSERT INTO agent_credentials VALUES ('one', 'sessions', $1, 1)", [token])
+    await legacy.query("INSERT INTO agent_databases VALUES ('one', 'sessions', $1, 1, 2)", [secrets.encrypt(business)])
   } else {
-    legacy.exec('CREATE TABLE credentials (owner_id TEXT, kind TEXT, ref TEXT, ciphertext TEXT, readonly BOOLEAN, updated_at INTEGER, PRIMARY KEY(owner_id, kind, ref))')
-    const insert = legacy.prepare("INSERT INTO credentials VALUES (?, ?, 'sessions', ?, ?, 1)")
-    insert.run('one', 'secret', token, 0)
-    insert.run('one', 'database', secrets.encrypt(business), 1)
-    insert.run('platform', 'session-database', secrets.encrypt(session), 0)
+    await legacy.query('CREATE TABLE credentials (owner_id TEXT, kind TEXT, ref TEXT, ciphertext TEXT, readonly BOOLEAN, updated_at INTEGER, PRIMARY KEY(owner_id, kind, ref))')
+    const insert = "INSERT INTO credentials VALUES ($1, $2, 'sessions', $3, $4, 1)"
+    await legacy.query(insert, ['one', 'secret', token, false])
+    await legacy.query(insert, ['one', 'database', secrets.encrypt(business), true])
+    await legacy.query(insert, ['platform', 'session-database', secrets.encrypt(session), false])
   }
-  legacy.close()
+  await legacy.close()
 
   const { db, credentials } = await open()
   const rows = await db.read(m => m.getRepository(CredentialEntity).find())
@@ -75,7 +83,7 @@ for (const version of [3, 4]) test(`v${version} migrates secrets, bindings and p
   assert.equal(await credentials.get('one', 'sessions'), 'profile-secret')
   assert.deepEqual(await credentials.get('one', databaseKey('sessions')), databaseRecord(business, true))
   assert.deepEqual(await credentials.get('one', 'example/auth'), record)
-  assert.deepEqual(await db.read(m => m.query("SELECT name FROM sqlite_master WHERE name IN ('agent_credentials','agent_databases','agent_credential_records','credentials_v4')")), [])
+  assert.deepEqual(await db.read(m => m.query("SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename IN ('agent_credentials','agent_databases','agent_credential_records','credentials_v4')")), [])
   await db.close()
   const reopened = await open()
   assert.deepEqual(await reopened.credentials.get('one', SESSION_CREDENTIAL), databaseRecord(session))
@@ -86,7 +94,7 @@ test('v5 copies the old target to existing agents once, new agents get the platf
   const old = await open()
   const a = await createAgent(old, 'a')
   const b = await createAgent(old, 'b')
-  const shared = databaseRecord({ type: 'sqlite', path: 'old.sqlite' })
+  const shared = databaseRecord(postgres.database())
   await old.db.transaction(async m => {
     await m.getRepository(CredentialEntity).delete({ kind: 'session-database' })
     await old.credentials.put(m, { owner_id: 'platform', key: 'platform/sessions', kind: 'session-database' }, shared)
@@ -102,7 +110,7 @@ test('v5 copies the old target to existing agents once, new agents get the platf
   assert.deepEqual(await credentials.get(b.id, SESSION_CREDENTIAL), shared)
   const next = await createAgent(platform, 'new')
   assert.deepEqual(await credentials.get(next.id, SESSION_CREDENTIAL), databaseRecord(config))
-  const custom = databaseRecord({ type: 'sqlite', path: 'custom.sqlite' })
+  const custom = databaseRecord(postgres.database())
   await credentials.modifyRecord(a.id, SESSION_CREDENTIAL, async () => custom)
   await db.close()
   const reopened = await open()
@@ -111,31 +119,31 @@ test('v5 copies the old target to existing agents once, new agents get the platf
 })
 
 test('one database plugin maps arbitrary names to credentials and enforces both readonly flags', async t => {
-  const { open, config } = await fixture(t)
+  const { open } = await fixture(t)
   const platform = await open()
   const agent = await createAgent(platform, 'slots')
   const { credentials } = platform
   const ctx = new Context()
   await ctx.plugin(PlatformCredentials, { credentials, resolveModel: resolveModelRef, agentId: agent.id })
-  const file = { type: 'sqlite' as const, path: config.path + '.orders' }
+  const orders = postgres.database()
   const writer = credentialKey('example', 'writer')
   const reader = credentialKey('example', 'reader')
-  await ctx.credentials.modifyRecord(writer, async () => databaseRecord(file))
-  await ctx.credentials.modifyRecord(reader, async () => databaseRecord(file, true))
+  await ctx.credentials.modifyRecord(writer, async () => databaseRecord(orders))
+  await ctx.credentials.modifyRecord(reader, async () => databaseRecord(orders, true))
   const drivers = await registerDatabaseDrivers(ctx, builtInDrivers)
   await ctx.plugin(createDatabasesPlugin(drivers, {
     sessions: { credential: writer }, reports: { credential: writer, readonly: true }, orders: { credential: reader },
   }))
   const db = ctx.databases.get('sessions')
   try {
-    assert.deepEqual(await db.query("SELECT name FROM sqlite_master WHERE type = 'table'"), [])
+    assert.deepEqual(await db.query("SELECT tablename FROM pg_tables WHERE schemaname = 'public'"), [])
     await db.query('CREATE TABLE orders (id INTEGER)')
-    await db.transaction(tx => tx.query('INSERT INTO orders VALUES (?)', [1]))
+    await db.transaction(tx => tx.query('INSERT INTO orders VALUES ($1)', [1]))
     for (const name of ['orders', 'reports']) {
       const slot = ctx.databases.get(name)
       assert.equal(slot.readonly, true)
       assert.deepEqual(await slot.read(tx => tx.query('SELECT id FROM orders')), [{ id: 1 }])
-      await assert.rejects(slot.query('DELETE FROM orders'), /readonly/)
+      await assert.rejects(slot.query('DELETE FROM orders'), /read-only/)
       await assert.rejects(slot.transaction(async () => {}), /read-only/)
     }
   } finally { await ctx.fiber.dispose() }
@@ -178,14 +186,14 @@ test('independent Agent keys and serialized plugin changes across clients', asyn
 })
 
 test('database slot keys round-trip, activation requires a binding and readonly is cumulative', async t => {
-  const { config, open } = await fixture(t)
+  const { dir, open } = await fixture(t)
   const platform = await open()
   const { db, credentials } = platform
   for (const slot of ['order_items', 'order-uitems', 'order-_--_u', 'a' + '_'.repeat(63)]) {
     assert.equal(databaseSlot(databaseKey(slot)), slot)
   }
   const { id } = await createAgent(platform, 'orders')
-  const versions = new VersionService(db, config.path)
+  const versions = new VersionService(db, dir)
   const slot = 'order_items'
   await db.transaction(m => m.getRepository(VersionEntity).insert({ id: 'v', agent_id: id, status: 'ready',
     base_version: 'test', artifact_path: '', created_at: 1, databases: JSON.stringify({ [slot]: { readonly: true } }) }))
@@ -204,24 +212,24 @@ test('database slot keys round-trip, activation requires a binding and readonly 
   await assert.rejects(setDatabase(credentials, id, slot), /required/)
 })
 
-test('a key collision rolls back the SQLite migration instead of replacing a plugin record', async t => {
-  const { config, secrets, open } = await fixture(t)
-  const legacy = new DatabaseSync(config.path)
-  legacy.exec(`
+test('a key collision rolls back the PostgreSQL migration instead of replacing a plugin record', async t => {
+  const { secrets, open, openLegacy } = await fixture(t)
+  const legacy = await openLegacy()
+  await legacy.query(`
     CREATE TABLE dsh_cloud_schema_versions (name TEXT PRIMARY KEY, version INTEGER);
     INSERT INTO dsh_cloud_schema_versions VALUES ('business', 4);
     CREATE TABLE credentials (owner_id TEXT, kind TEXT, ref TEXT, ciphertext TEXT, readonly BOOLEAN, updated_at INTEGER);
     CREATE TABLE agent_credential_records (agent_id TEXT, key TEXT, kind TEXT, ciphertext TEXT, revision INTEGER);
   `)
-  legacy.prepare("INSERT INTO credentials VALUES ('one', 'database', 'orders', ?, 0, 1)").run(secrets.encrypt(business))
-  legacy.prepare("INSERT INTO agent_credential_records VALUES ('one', 'databases/orders', 'grant', ?, 1)").run(secrets.encrypt({ kind: 'grant', payload: 'plugin' }))
-  legacy.close()
+  await legacy.query("INSERT INTO credentials VALUES ('one', 'database', 'orders', $1, false, 1)", [secrets.encrypt(business)])
+  await legacy.query("INSERT INTO agent_credential_records VALUES ('one', 'databases/orders', 'grant', $1, 1)", [secrets.encrypt({ kind: 'grant', payload: 'plugin' })])
+  await legacy.close()
   await assert.rejects(open(), /Conflicting credential keys/)
-  const original = new DatabaseSync(config.path)
-  assert.equal(original.prepare('SELECT version FROM dsh_cloud_schema_versions').get()?.version, 4)
-  assert.equal(original.prepare('SELECT ref FROM credentials').get()?.ref, 'orders')
-  assert.equal(original.prepare('SELECT key FROM agent_credential_records').get()?.key, 'databases/orders')
-  original.close()
+  const original = await openLegacy()
+  assert.deepEqual(await original.query('SELECT version FROM dsh_cloud_schema_versions'), [{ version: 4 }])
+  assert.deepEqual(await original.query('SELECT ref FROM credentials'), [{ ref: 'orders' }])
+  assert.deepEqual(await original.query('SELECT key FROM agent_credential_records'), [{ key: 'databases/orders' }])
+  await original.close()
 })
 
 test('v6 can resume after a committed batch without replacing any existing records', async t => {
@@ -229,7 +237,7 @@ test('v6 can resume after a committed batch without replacing any existing recor
   const old = await open()
   const first = await createAgent(old, 'first')
   const second = await createAgent(old, 'second')
-  const previous = databaseRecord({ type: 'sqlite', path: 'old.sqlite' })
+  const previous = databaseRecord(postgres.database())
   await old.db.transaction(async m => {
     await m.getRepository(CredentialEntity).delete({ owner_id: second.id, key: SESSION_CREDENTIAL })
     await old.credentials.put(m, { owner_id: 'platform', key: 'platform/sessions', kind: 'session-database' }, previous)
@@ -251,6 +259,6 @@ test('v6 refuses to replace a plugin record at the reserved session key', async 
     await old.credentials.put(m, { owner_id: id, kind: null, key: SESSION_CREDENTIAL }, plugin)
     await m.query("UPDATE dsh_cloud_schema_versions SET version = 5 WHERE name = 'business'")
   })
-  await assert.rejects(open(), /UNIQUE constraint/)
+  await assert.rejects(open(), /duplicate key value violates unique constraint/)
   assert.deepEqual(await old.credentials.get(id, SESSION_CREDENTIAL), plugin)
 })

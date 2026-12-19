@@ -250,7 +250,7 @@ packages:
     resolution: {integrity: sha512-Apa5biZZmQZHonNcq1FRCotLjf6tNPspgbfSl8uqJXL4jJ5oXO9HNkzbgH+7S5C0n9nM3zjOSH8UOJ/OYe4dAQ==}
 
   '@dsh-cloud/profile-base@file:vendor/dsh-cloud-profile-base.tgz':
-    resolution: {integrity: sha512-SdgWVtrQgkID40wZCq/wEEAiyP3qDxYGG8Vu2gt1pctlc5PimsH/pTxG91tcy8PrZFxkGubJCIY1+S3JfbwnCg==, tarball: file:vendor/dsh-cloud-profile-base.tgz}
+    resolution: {integrity: sha512-DAUyoahRsrviLTd+FOb3wFEeYsz+nvsCiK9DyFTOVo5Atlk/KMX5XT1N8rvRH6iIlncJS49UYI22ZlcANfh/8A==, tarball: file:vendor/dsh-cloud-profile-base.tgz}
     version: 0.2.3-alpha.3-1
 
   '@eslint-community/regexpp@4.12.4':

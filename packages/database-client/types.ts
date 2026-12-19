@@ -1,7 +1,6 @@
 import type { EntityManager, EntitySchema, QueryRunner } from 'typeorm'
 
-export type ServerDatabaseConfig = { type: 'postgres' | 'mysql'; url: string; poolSize?: number }
-export type DatabaseConfig = ServerDatabaseConfig | { type: 'sqlite'; path: string }
+export type DatabaseConfig = { type: 'postgres' | 'mysql'; url: string; poolSize?: number }
 
 export interface DatabaseQuery {
   readonly type: DatabaseConfig['type']
