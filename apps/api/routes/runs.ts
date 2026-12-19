@@ -4,10 +4,11 @@ import type { RunRequest } from '@dsh-cloud/contracts'
 import { createSession } from '../services/agents.ts'
 import { sessionHistory } from '../services/sessions.ts'
 import type { ServerOptions } from '../server.ts'
+import { modelSelection } from './models.ts'
 import { streamRun } from './sse.ts'
 
 const inputSchema = { type: 'object', required: ['input'], additionalProperties: false,
-  properties: { input: { type: 'string', minLength: 1 }, context: {}, requestId: { type: 'string', minLength: 1, maxLength: 128 } } }
+  properties: { model: modelSelection, input: { type: 'string', minLength: 1 }, context: {}, requestId: { type: 'string', minLength: 1, maxLength: 128 } } }
 const cursorSchema = { type: 'object', properties: { after: { type: 'integer', minimum: 0 } } }
 
 export async function runRoutes(server: FastifyInstance, { runs, db, apiKeys, credentials }: Pick<ServerOptions, 'runs' | 'db' | 'apiKeys' | 'credentials'>) {

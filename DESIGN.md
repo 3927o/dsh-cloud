@@ -262,7 +262,7 @@ components:
 | 连接控制台 | 唯一使用大面积品牌渐变的页面。居中容器最大宽 920 px，左侧 44% 放蓝色叠层插图，右侧放 API 地址、管理密钥和连接按钮。≤ 760 px 时插图变为顶部横幅。 | `@apps/web/src/pages/connect.css`、`@apps/web/src/pages/stack.svg` |
 | Agents | 总数与近 24 小时调用量、带计数的状态筛选与搜索、表格或卡片。表格左侧放身份，右侧操作对齐。卡片保留任务、数据库、调用量和调试入口。 | `@apps/web/src/pages/Agents.tsx`、`@apps/web/src/pages/agents.css` |
 | 版本管理 | 顶部常显当前版本。下方左侧选历史版本，宽 `minmax(280px, 28%)`，右侧展示预检、缺失槽位和可折叠日志。浏览历史时顶部仍显示已激活版本。 | `@apps/web/src/pages/Versions.tsx`、`@apps/web/src/pages/versions.css` |
-| 运行配置 | 页头用分段控件切换类别。全部视图按数据库、凭据、API Keys 纵向排列。生效条件紧贴对应面板标题或第一行。 | `@apps/web/src/pages/Config.tsx`、`@apps/web/src/pages/config.css` |
+| 运行配置 | 页头用分段控件切换类别。全部视图按模型、数据库、凭据、API Keys 纵向排列。生效条件紧贴对应面板标题或第一行。 | `@apps/web/src/pages/Config.tsx`、`@apps/web/src/pages/config.css` |
 
 ### 测试连接
 
@@ -280,6 +280,7 @@ components:
 **上方对话，下方事件流。** 对话区与事件流始终各占一整行。只有事件流内部根据可用宽度分栏。参见 `@apps/web/src/pages/Playground.tsx` 和 `@apps/web/src/pages/playground.css`。
 
 - 对话区高度为 `clamp(420px, 62dvh, 960px)`，视口 ≤ 760 px 时改为 `clamp(400px, 58dvh, 760px)`。展开请求参数后最小高度分别为 490 px 和 590 px。消息区独立滚动，输入区留在底部。
+- 输入框上方按连接分组选择模型。助手回复旁显示本轮实际使用的连接 ID 和模型 ID。
 - 用户消息靠右，浅蓝底，最大宽度 85%，四角按左上起顺时针为 14、14、4、14 px。助手回复靠左，直接在白底排版。工具调用按需展开。向上阅读时暂停自动跟随，提供「回到最新消息」。
 - 事件栏显示条数、运行阶段和首字耗时（TTFT）。有 Payload 且**内容区宽度 ≥ 680 px** 时，列表在左，宽 `minmax(310px, 42%)`，右侧深色 JSON 占剩余宽度。两侧独立滚动。宽度不足时先列表后 Payload，没有事件时只显示等待提示。
 - 每条事件最小高度 44 px。默认跟随最新事件，点击一行固定查看该条 Payload。「跟随最新」恢复自动跟随，「继续接收」用于断线恢复。新事件到达时保持用户正在查看的内容和整页滚动位置。

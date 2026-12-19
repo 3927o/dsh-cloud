@@ -2,8 +2,9 @@ import { lazy, memo, Suspense, useEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router'
 import { Activity, ArrowDown, ArrowUp, ChevronRight, KeyRound, Layers, MessageSquare, MessageSquarePlus, SlidersHorizontal, Square } from 'lucide-react'
-import { isTerminalRun } from '@dsh-cloud/contracts'
-import { useApi, useKeys, type Agent } from '../api'
+import { isTerminalRun, type AgentModels } from '@dsh-cloud/contracts'
+import { ModelSelect } from './Models'
+import { useAdmin, useApi, useKeys, type Agent } from '../api'
 import { useConversation, type Frame, type Turn } from '../useConversation'
 import { CopyButton, EmptyState, Feedback, IconButton, PageHeader, short } from '../ui'
 import './playground.css'
@@ -60,7 +61,7 @@ function Session({ agent, chat }: { agent: Agent; chat: Chat }) {
           disabled={chat.submitting || chat.stopping} onClick={() => chat.cancel(key)}><Square /></IconButton>}
       </div>
       <Messages turns={chat.turns} />
-      <Composer chat={chat} send={() => chat.send(key)} />
+      <Composer agent={agent} chat={chat} send={() => chat.send(key)} />
     </section>
     <Inspector key={chat.last?.id} frames={chat.frames} last={chat.last} resume={chat.disconnected ? () => chat.resume(key) : undefined} />
   </>
@@ -116,6 +117,7 @@ const Message = memo(function Message({ turn }: { turn: Turn }) {
       </details>)}
       <div className="msg-assistant">
         <div className="msg-assistant-meta mono"><span title={turn.id}>{short(turn.id)}</span>
+          {turn.model && <span>{turn.model.provider} / {turn.model.model}</span>}
           <span>{turn.duration == null ? (turn.status === 'queued' ? '排队中' : '执行中') : `首字 ${turn.firstText == null ? '—' : turn.firstText + 'ms'} · ${turn.duration}ms`}</span>
         </div>
         <MessageText text={turn.text} />
@@ -126,13 +128,19 @@ const Message = memo(function Message({ turn }: { turn: Turn }) {
   </>
 })
 
-function Composer({ chat, send }: { chat: Chat; send: () => void }) {
+function Composer({ agent, chat, send }: { agent: Agent; chat: Chat; send: () => void }) {
+  const { data, error } = useAdmin<AgentModels>('/agents/' + agent.id + '/models')
+  const initial = data?.defaultModel
+  const empty = chat.turns.some(turn => turn.model) ? '沿用会话选择' : initial ? '默认 · ' + initial.provider + ' / ' + initial.model : '请选择模型'
   const [expanded, expand] = useState(false)
   return <div className="chat-composer">
     {chat.error && <div className="error" role="alert">{chat.error}
       {chat.disconnected && ' 请在事件流中点击「继续接收」。'}</div>}
     {chat.stopping && <span className="muted">已请求停止，等待运行结果…</span>}
+    {error && <div className="error" role="alert">模型目录加载失败，{error.message}</div>}
     <div className="spread composer-tools">
+      <ModelSelect providers={data?.providers ?? []} value={chat.model} onChange={chat.setModel} disabled={chat.busy}
+        empty={empty} />
       <button className="btn btn-ghost btn-sm" aria-expanded={expanded} onClick={() => expand(!expanded)}>
         <SlidersHorizontal />请求参数{(chat.requestId || chat.context.trim()) && <span className="dot dot-accent" aria-label="已设置参数" />}
       </button>

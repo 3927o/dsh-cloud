@@ -1,13 +1,13 @@
 import { In, MoreThan } from 'typeorm'
 import type { EntityManager } from '@dsh-cloud/database-client'
-import { isTerminalRun, type RunEvent, type RunEventPayload, type RunSnapshot, type TerminalRunStatus } from '@dsh-cloud/contracts'
+import { isTerminalRun, type RunRequest, type RunEvent, type RunEventPayload, type RunSnapshot, type TerminalRunStatus } from '@dsh-cloud/contracts'
 import { RunEntity, RunEventEntity, type RunRow } from './entities.ts'
 
 export class RunOwnershipLostError extends Error {}
 export type TimedEvent = { event: RunEventPayload; time: number }
 export function toSnapshot(row: RunRow): RunSnapshot {
   return { id: row.id, agentId: row.agent_id, agentVersionId: row.agent_version_id, sessionId: row.session_id,
-    status: row.status, input: row.input, error: row.error, lastEventSeq: row.event_sequence,
+    status: row.status, input: row.input, model: row.model, error: row.error, lastEventSeq: row.event_sequence,
     createdAt: row.created_at, updatedAt: row.updated_at, startedAt: row.started_at, finishedAt: row.finished_at }
 }
 
@@ -22,10 +22,10 @@ export class RunRepository {
     await this.runs.update({ id }, { updated_at: () => 'updated_at' })
     return this.find(id)
   }
-  async create(run: { id: string; agentId: string; agentVersionId: string; sessionId: string; requestId?: string; input: string; context?: unknown }): Promise<void> {
+  async create(run: RunRequest & { id: string; agentId: string; agentVersionId: string; sessionId: string }): Promise<void> {
     const now = Date.now()
     await this.runs.insert({ id: run.id, agent_id: run.agentId, agent_version_id: run.agentVersionId,
-      session_id: run.sessionId, request_id: run.requestId ?? null, input: run.input, context: JSON.stringify(run.context ?? null),
+      session_id: run.sessionId, request_id: run.requestId ?? null, input: run.input, model: run.model ?? null, context: JSON.stringify(run.context ?? null),
       status: 'queued', error: null, event_sequence: 0, owner_token: null, active_session: run.sessionId,
       cancel_requested: false, started_at: null, finished_at: null, created_at: now, updated_at: now })
   }

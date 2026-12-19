@@ -3,7 +3,7 @@ import { auditStartupEntries } from '@deepseek-ai/dsh-app-boot'
 import { agentSessions, requireBindings, type CredentialRepository } from '@dsh-cloud/database'
 import { sessionModels } from '@dsh-cloud/database/session'
 import { builtInDrivers } from '@dsh-cloud/database/drivers'
-import { databaseKey, SESSION_CREDENTIAL } from '@dsh-cloud/platform'
+import { databaseKey, resolveModelRef, SESSION_CREDENTIAL } from '@dsh-cloud/platform'
 import type { Database, DatabaseSlots } from '@dsh-cloud/profile-base'
 import DatabaseSessionPersistence from '../plugins/session-persistence-database/index.ts'
 import PlatformCredentials from '../plugins/credentials.ts'
@@ -15,7 +15,7 @@ export interface HostConfig { agentId: string; credentials: CredentialRepository
 export async function prepareHost(ctx: Context, { credentials, agentId, slots, preflight }: HostConfig): Promise<void> {
   const names = Object.keys(slots)
   if (!preflight && names.length) await credentials.db.read(m => requireBindings(m, agentId, names))
-  await ctx.plugin(PlatformCredentials, { credentials, agentId })
+  await ctx.plugin(PlatformCredentials, { credentials, agentId, resolveModel: resolveModelRef })
   const drivers = await registerDatabaseDrivers(ctx, builtInDrivers)
   // A Profile may declare its own "sessions" slot.
   const host = ctx.isolate('databases')
@@ -41,6 +41,10 @@ function preparePreflightDatabases(ctx: Context, slots: DatabaseSlots) {
 
 export async function auditHost(ctx: Context): Promise<void> {
   await auditStartupEntries(ctx, 'dsh-cloud', warning => { throw new Error(warning) })
+  const routes = ctx.llm.listProviders()
+  if (routes.length || ctx.get('agentDefaultModel') || ctx.get('piAiProviders')) {
+    throw new Error('请移除 Profile 自带的模型适配器、鉴权或默认模型，在运行配置中设置模型。重复连接 ' + routes.map(r => r.id).join(', '))
+  }
   for (const entry of ctx.loader.entries()) {
     if (entry.disabled) continue
     if (entry.fiber?.state !== 2) throw new Error(`Inactive plugin: ${entry.options.id} (${entry.options.name})`)

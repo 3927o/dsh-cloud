@@ -7,6 +7,7 @@ import { createAgent, editAgent } from '../services/agents.ts'
 import { editDatabase, listDatabases, setDatabase, testDatabase } from '../services/databases.ts'
 import { listCredentials, setCredential } from '../services/credentials.ts'
 import type { ServerOptions } from '../server.ts'
+import { modelRoutes } from './models.ts'
 
 export const maxUploadBytes = 64 * 1024 * 1024
 type AgentParams = { id: string }
@@ -33,6 +34,7 @@ export async function adminRoutes(server: FastifyInstance, options: AdminOptions
     if (request.headers.authorization !== `Bearer ${adminKey}`) throw new PlatformError(401, 'Invalid admin key')
   })
   server.addContentTypeParser('application/gzip', { parseAs: 'buffer', bodyLimit: maxUploadBytes }, (_request, body, done) => done(null, body))
+  modelRoutes(server, credentials)
   server.get('/system', async () => ({ nodeVersion: process.versions.node, dshVersion: DSH_VERSION, profileBaseVersion: BASE_VERSION,
     databaseType: options.config.type, maxUploadBytes }))
   server.get('/agents', () => listAgents(db))
@@ -83,7 +85,6 @@ export async function adminRoutes(server: FastifyInstance, options: AdminOptions
   server.put<{ Params: { id: string; ref: string }; Body: { value: string } }>('/agents/:id/credentials/:ref', {
     schema: { body: { type: 'object', required: ['value'], properties: { value: { type: 'string', minLength: 1 } }, additionalProperties: false } },
   }, async (request, reply) => {
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(request.params.ref)) throw new PlatformError(400, 'Invalid credential reference')
     await setCredential(credentials, request.params.id, request.params.ref, request.body.value)
     return reply.code(204).send()
   })

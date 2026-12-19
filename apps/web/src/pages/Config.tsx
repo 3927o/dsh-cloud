@@ -4,9 +4,10 @@ import { Database as DatabaseIcon, Eye, EyeOff, KeyRound, Pencil, Plus, ShieldCh
 import { useAdmin, useApi, useKeys, type Agent, type ApiKey, type Credential, type Database } from '../api'
 import { CopyButton, Editor, Feedback, IconButton, PageHeader, date, field, short } from '../ui'
 import { DatabaseEditor, DatabaseRow } from './Databases'
+import { Models } from './Models'
 import './config.css'
 
-const tabs = ['全部', '数据库', '凭据', 'API Keys'] as const
+const tabs = ['全部', '模型', '数据库', '凭据', 'API Keys'] as const
 type Modal =
   | { kind: 'database'; item?: Database }
   | { kind: 'credential'; ref?: string }
@@ -23,7 +24,9 @@ export function Config({ agent }: { agent: Agent }) {
   const keys = useKeys(agent.id)
   const api = useApi()
   const cache = useQueryClient()
-  const counts = [null, databases.data?.length, credentials.data?.length, keys.data?.length]
+  const counts: Partial<Record<typeof tabs[number], number>> = {
+    数据库: databases.data?.length, 凭据: credentials.data?.length, 'API Keys': keys.data?.length,
+  }
   const close = () => setModal(undefined)
   const refresh = () => cache.invalidateQueries()
 
@@ -45,15 +48,16 @@ export function Config({ agent }: { agent: Agent }) {
   }
 
   return <div className="page-container config-page">
-    <PageHeader title="运行配置" subtitle={agent.name + ' 的数据库、凭据与调用密钥'}>
+    <PageHeader title="运行配置" subtitle={agent.name + ' 的模型、数据库、凭据与调用密钥'}>
       <div className="segmented" role="group" aria-label="配置类别">
-        {tabs.map((name, i) => <button key={name} aria-pressed={tab === name} onClick={() => setTab(name)}
+        {tabs.map(name => <button key={name} aria-pressed={tab === name} onClick={() => setTab(name)}
           className={'segmented-btn' + (tab === name ? ' is-active' : '')}>
-          {name}{counts[i] != null && <span className="tab-count">{counts[i]}</span>}
+          {name}{counts[name] != null && <span className="tab-count">{counts[name]}</span>}
         </button>)}
       </div>
     </PageHeader>
     <div className="config-stack">
+      {(tab === '全部' || tab === '模型') && <Models path={root + '/models'} />}
       {panel('数据库', '绑定数据库', { kind: 'database' }, databases, databases.data?.length ? <>
         <div className="inline-note"><span className="dot dot-warning" />修改数据库绑定后，需要重启对应 Worker 才会生效。</div>
         {databases.data.map(db => <DatabaseRow key={db.slot + db.updatedAt} db={db} path={root + '/databases/' + db.slot}
@@ -69,7 +73,7 @@ export function Config({ agent }: { agent: Agent }) {
             <IconButton className="is-bordered is-danger" label="删除凭据"
               onClick={() => setModal({ kind: 'remove', title: '删除凭据 ' + c.ref, path: '/credentials/' + c.ref })}><Trash2 /></IconButton>
           </div>
-        </div>) : <Feedback>暂无模型凭据。可按 Profile 中引用的名称添加密钥。</Feedback>)}
+        </div>) : <Feedback>暂无业务凭据。可按 Profile 中引用的名称添加密钥。</Feedback>)}
       {panel('API Keys', '生成密钥', { kind: 'key' }, keys, keys.data?.length ? keys.data.map(k =>
         <KeyRow key={k.id} item={k} fresh={k.id === newKey}
           revoke={() => setModal({ kind: 'remove', title: '吊销密钥 ' + (k.name || short(k.id)), path: '/api-keys', keyId: k.id })} />
@@ -83,7 +87,7 @@ export function Config({ agent }: { agent: Agent }) {
       await refresh()
     }}>
       <label className="field">凭据名称<input className="input mono" name="ref" pattern="[A-Za-z_][A-Za-z0-9_]*" maxLength={128}
-        required defaultValue={modal.ref} readOnly={!!modal.ref} placeholder="DEEPSEEK_API_KEY" /></label>
+        required defaultValue={modal.ref} readOnly={!!modal.ref} placeholder="ORDER_API_KEY" /></label>
       <label className="field">密钥<input className="input" type="password" name="value" autoComplete="off" required /></label>
     </Editor>}
     {modal?.kind === 'key' && <Editor title="生成 API Key" submit="生成" onClose={close} save={async form => {

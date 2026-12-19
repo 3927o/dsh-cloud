@@ -1,7 +1,7 @@
 import { readFile, readdir, cp, symlink } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join, relative } from 'node:path'
-import { parse } from 'yaml'
+import { isScalar, LineCounter, parse, parseDocument, visit } from 'yaml'
 import type { DatabaseSlots } from '@dsh-cloud/profile-base'
 
 const require = createRequire(import.meta.url)
@@ -34,8 +34,23 @@ export async function readProfile(dir: string) {
   return { manifest, slots }
 }
 
+const modelPlugin = /^@deepseek-ai\/dsh-(?:agent-default-model|llm(?:-.*)?|deepseek-auth)$/
+
+function duplicateModelPlugins(source: string, path: string) {
+  const lines = new LineCounter()
+  const document = parseDocument(source, { lineCounter: lines })
+  const duplicates: string[] = []
+  visit(document, {
+    Pair(_, { key, value }) {
+      if (!isScalar(key) || key.value !== 'name' || !isScalar(value) || !modelPlugin.test(String(value.value))) return
+      duplicates.push(path + ':' + lines.linePos(value.range![0]).line + ' · ' + value.value)
+    },
+  })
+  return duplicates
+}
+
 export interface ProfileCheck {
-  id: 'lockfile_exact' | 'no_host_deps' | 'yaml_no_env' | 'ephemeral_boot'
+  id: 'lockfile_exact' | 'no_host_deps' | 'yaml_no_env' | 'platform_models' | 'ephemeral_boot'
   title: string
   status: 'passed' | 'failed' | 'skipped'
   detail: string
@@ -47,6 +62,7 @@ export async function auditProfile(dir: string) {
   const describe = (error: unknown) => (error as Error).message.replaceAll(dir, '.')
   const banned = new Set<string>()
   const unsafe: string[] = []
+  const duplicates: string[] = []
   let scanned = 0
   let profile: Awaited<ReturnType<typeof readProfile>> | undefined
   let graph = false
@@ -87,7 +103,9 @@ export async function auditProfile(dir: string) {
       if (entry.isDirectory()) await scan(file)
       else if (/\.ya?ml$/i.test(file) && entry.name !== 'pnpm-lock.yaml') {
         scanned++
-        if (/process\s*\.\s*env\b/.test(await readFile(file, 'utf8'))) unsafe.push(relative(dir, file))
+        const source = await readFile(file, 'utf8')
+        if (/process\s*\.\s*env\b/.test(source)) unsafe.push(relative(dir, file))
+        duplicates.push(...duplicateModelPlugins(source, relative(dir, file)))
       }
     }
   }
@@ -97,6 +115,8 @@ export async function auditProfile(dir: string) {
       detail: issues.join('\n') || `DSH ${DSH_VERSION} · ${Object.keys(versions).length} 项共享依赖` },
     { id: 'no_host_deps', title: '无宿主接管依赖', status: !graph ? 'skipped' : banned.size ? 'failed' : 'passed',
       detail: !graph ? '依赖图不可用' : banned.size ? '禁止依赖 ' + [...banned].join(', ') : '未检测到禁止依赖' },
+    { id: 'platform_models', title: '平台统一装配模型', status: duplicates.length ? 'failed' : 'passed',
+      detail: duplicates.length ? '请将连接与默认模型迁至运行配置，移除以下重复插件后重新发布。\n' + duplicates.join('\n') : '未发现重复模型插件' },
     { id: 'yaml_no_env', title: 'YAML 安全审计', status: unsafe.length ? 'failed' : 'passed',
       detail: unsafe.length ? 'process.env · ' + unsafe.join(', ') : `已扫描 ${scanned} 个 YAML 文件` },
   ]

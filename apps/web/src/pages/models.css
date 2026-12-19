@@ -1,0 +1,14 @@
+.model-panel .kv-main { overflow-wrap: anywhere; }
+.model-panel .code-chip { white-space: normal; }
+.model-select { max-width: 100%; min-width: 0; }
+.model-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.model-fields, .model-warning { font-size: 13px; padding: 12px; border-radius: var(--radius-sm); background: var(--bg-subtle); }
+.model-warning { line-height: 1.7; color: var(--warning); background: var(--warning-soft); }
+.model-fields .spread { align-items: flex-end; gap: 8px; }
+.model-fields .spread .field { flex: 1; }
+.model-fields details, .model-fields details > * + * { margin-top: 12px; }
+.model-fields summary, .model-candidates summary { color: var(--accent); font-size: 13px; }
+.model-candidates div { margin-top: 8px; max-height: 180px; overflow-y: auto; }
+.model-candidates label { display: block; padding: 6px 0; font-size: 13px; }
+.model-fields details > label:not(.field) { display: block; }
+.model-fields details > .model-levels { display: flex; flex-wrap: wrap; gap: 10px 16px; }

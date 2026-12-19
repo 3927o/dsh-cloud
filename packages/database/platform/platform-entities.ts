@@ -12,7 +12,7 @@ export interface AgentSessionRow { id: string; agent_id: string; created_at: num
 export interface CredentialRow {
   owner_id: string
   key: string
-  kind: 'secret' | 'database' | 'session-database' | null
+  kind: 'secret' | 'database' | 'session-database' | 'model' | null
   record_kind: 'api-key' | 'grant' | null
   ciphertext: string
   updated_at: number

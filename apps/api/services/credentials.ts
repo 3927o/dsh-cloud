@@ -1,3 +1,4 @@
+import { isModelRef, PlatformError } from '@dsh-cloud/platform'
 import { requireAgent, type CredentialRepository } from '@dsh-cloud/database'
 
 export function listCredentials(credentials: CredentialRepository, agentId: string) {
@@ -11,6 +12,7 @@ export function listCredentials(credentials: CredentialRepository, agentId: stri
 }
 
 export function setCredential(credentials: CredentialRepository, agentId: string, ref: string, value?: string) {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(ref) || isModelRef(ref)) throw new PlatformError(400, 'Invalid or reserved credential reference')
   return credentials.db.transaction(async m => {
     await requireAgent(m, agentId)
     const address = { owner_id: agentId, kind: 'secret', key: ref } as const

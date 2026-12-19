@@ -53,7 +53,7 @@ export class AgentRunHandler {
       if (current?.cancel_requested) this.cancel(runId)
       executionSignal.throwIfAborted()
       enqueue({ type: 'run.started', data: { runId, sessionId: admission.session_id, agentVersionId: admission.agent_version_id } })
-      const status = await this.executor.execute({ id: runId, sessionId: admission.session_id, input: admission.input,
+      const status = await this.executor.execute({ id: runId, sessionId: admission.session_id, input: admission.input, model: admission.model ?? undefined,
         context: admission.context ? JSON.parse(admission.context) : undefined }, executionSignal, event => {
         try { enqueue(toRunEvent(event)) } catch (error) { controller.abort(error) }
       })

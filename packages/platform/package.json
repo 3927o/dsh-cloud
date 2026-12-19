@@ -1,5 +1,5 @@
 {
   "name": "@dsh-cloud/platform", "version": "0.0.0", "private": true, "type": "module",
   "exports": { ".": "./index.ts", "./profiles": "./profiles.ts" },
-  "dependencies": { "@deepseek-ai/dsh-credentials": "0.2.3-alpha.3", "@dsh-cloud/database-client": "*", "@dsh-cloud/profile-base": "0.2.3-alpha.3-1", "yaml": "^2.9.1" }
+  "dependencies": { "@deepseek-ai/dsh-credentials": "0.2.3-alpha.3", "@dsh-cloud/contracts": "*", "@dsh-cloud/database-client": "*", "@dsh-cloud/profile-base": "0.2.3-alpha.3-1", "yaml": "^2.9.1" }
 }

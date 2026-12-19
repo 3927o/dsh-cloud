@@ -7,6 +7,7 @@ import { initializeSchema } from '../migrations/initial.ts'
 import { migrateV2 } from '../migrations/v2.ts'
 import { migrateV3 } from '../migrations/v3.ts'
 import { migrateV5 } from '../migrations/v5.ts'
+import { addRunModel, migrateV7 } from '../migrations/v7.ts'
 import { migrateV6 } from '../migrations/v6.ts'
 
 export type PlatformDatabase = Awaited<ReturnType<typeof openPlatformDatabase>>
@@ -18,7 +19,9 @@ export async function openPlatformDatabase(config: DatabaseConfig, secrets: Secr
     async initialize(runner) {
       // Keep the persistent schema name when upgrading existing platform databases.
       await initializeSchema(runner, 'business', entities, {
-        2: migrateV2, 3: migrateV3, 5: r => migrateV5(r, secrets), 6: r => migrateV6(r, secrets, config),
+        // v2 reads historical runs through the current entity before later migrations run.
+        2: async r => { await addRunModel(r); await migrateV2(r) },
+        3: migrateV3, 5: r => migrateV5(r, secrets), 6: r => migrateV6(r, secrets, config), 7: migrateV7,
       })
     },
   }

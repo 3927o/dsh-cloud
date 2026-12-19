@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { isTerminalRun, type RunEvent, type RunStatus } from '@dsh-cloud/contracts'
+import { isTerminalRun, type ModelSelection, type RunEvent, type RunStatus } from '@dsh-cloud/contracts'
 import { useApi } from './api'
 import { errorText } from './ui'
 
@@ -8,6 +8,7 @@ export interface Turn {
   id: string
   input: string
   text: string
+  model?: ModelSelection
   tools: Block[]
   status: RunStatus
   started: number
@@ -31,8 +32,12 @@ function consume(turn: Turn, event: RunEvent, elapsed: number): Frame {
       turn.text += frame.chunk.text
     }
   } else if (type === 'session.event') {
-    const item = data as { type: string; data: { message: { content: Block[] } } }
+    const item = data as { type: string; data: { header: { config: ModelSelection }; message: { content: Block[] } } }
     summary = item.type
+    if (item.type === 'request/header') {
+      const { provider, model } = item.data.header.config
+      turn.model = { provider, model }
+    }
     if (item.type === 'assistant/message') {
       const blocks = item.data.message.content
       turn.text = blocks.filter(b => b.type === 'text').map(b => b.text).join('')
@@ -57,6 +62,7 @@ export function useConversation() {
   const [error, setError] = useState('')
   const [input, setInput] = useState('')
   const [context, setContext] = useState('')
+  const [model, setModel] = useState<ModelSelection>()
   const [requestId, setRequestId] = useState('')
   const lifetime = useRef<AbortController>(null!)
   const last = turns.at(-1)
@@ -108,9 +114,10 @@ export function useConversation() {
         sessionId = (await runtime.createSession()).sessionId
         setSession(sessionId)
       }
-      const { runId } = await runtime.submit(sessionId, { input: input.trim(), context: parsed, requestId: id })
+      const { runId } = await runtime.submit(sessionId, { input: input.trim(), context: parsed, requestId: id, model })
       const turn: Turn = { id: runId, input, text: '', tools: [], status: 'queued', started }
       setRequestId('')
+      setModel(undefined)
       setInput('')
       setFrames([])
       setTurns(previous => [...previous.filter(t => t.id !== runId), turn])
@@ -139,5 +146,5 @@ export function useConversation() {
   }
 
   return { session, turns, last, frames, busy, stopping, submitting, disconnected, error, input, setInput,
-    context, setContext, requestId, setRequestId, send, cancel, resume }
+    context, setContext, model, setModel, requestId, setRequestId, send, cancel, resume }
 }

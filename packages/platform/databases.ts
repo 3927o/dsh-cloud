@@ -4,7 +4,7 @@ import type { DatabaseConfig, ServerDatabaseConfig } from '@dsh-cloud/database-c
 export const SESSION_CREDENTIAL = credentialKey('database', 'sessions')
 const databaseScope = 'databases'
 
-export function isManagedCredential(key: string) {
+export function isDatabaseCredential(key: string) {
   return key === SESSION_CREDENTIAL || key.startsWith(databaseScope + '/')
 }
 

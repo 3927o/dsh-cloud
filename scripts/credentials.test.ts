@@ -9,7 +9,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { credentialKey, credentialRef } from '@deepseek-ai/dsh-credentials'
 import { CredentialEntity, openPlatformDatabase, VersionEntity } from '@dsh-cloud/database'
 import { builtInDrivers } from '@dsh-cloud/database/drivers'
-import { databaseKey, databaseRecord, databaseSlot, SESSION_CREDENTIAL, SecretBox } from '@dsh-cloud/platform'
+import { databaseKey, databaseRecord, databaseSlot, resolveModelRef, SESSION_CREDENTIAL, SecretBox } from '@dsh-cloud/platform'
 import PlatformCredentials from '../apps/agent-worker/plugins/credentials.ts'
 import { registerDatabaseDrivers } from '../apps/agent-worker/plugins/database-drivers.ts'
 import { createDatabasesPlugin } from '../apps/agent-worker/plugins/databases.ts'
@@ -116,7 +116,7 @@ test('one database plugin maps arbitrary names to credentials and enforces both 
   const agent = await createAgent(platform, 'slots')
   const { credentials } = platform
   const ctx = new Context()
-  await ctx.plugin(PlatformCredentials, { credentials, agentId: agent.id })
+  await ctx.plugin(PlatformCredentials, { credentials, resolveModel: resolveModelRef, agentId: agent.id })
   const file = { type: 'sqlite' as const, path: config.path + '.orders' }
   const writer = credentialKey('example', 'writer')
   const reader = credentialKey('example', 'reader')
@@ -151,7 +151,7 @@ test('independent Agent keys and serialized plugin changes across clients', asyn
   const b = await createAgent(platform, 'b')
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
-  await ctx.plugin(PlatformCredentials, { credentials, agentId: a.id })
+  await ctx.plugin(PlatformCredentials, { credentials, resolveModel: resolveModelRef, agentId: a.id })
   const provider = ctx.credentials
   const ref = credentialRef('TOKEN')
   const key = credentialKey('example', 'token')

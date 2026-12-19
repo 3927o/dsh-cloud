@@ -1,6 +1,6 @@
 import { EntitySchema, type EntitySchemaColumnOptions } from 'typeorm'
 import type { DatabaseConfig } from '@dsh-cloud/database-client'
-import type { RunStatus } from '@dsh-cloud/contracts'
+import type { ModelSelection, RunStatus } from '@dsh-cloud/contracts'
 import { agentEntities } from './platform-entities.ts'
 
 const id: EntitySchemaColumnOptions = { type: 'varchar', length: 64, primary: true }
@@ -15,6 +15,7 @@ export interface RunRow {
   session_id: string
   request_id: string | null
   input: string
+  model: ModelSelection | null
   context: string | null
   cancel_requested: boolean
   started_at: number | null
@@ -33,6 +34,7 @@ export interface OutboxRow { run_id: string; created_at: number }
 
 export const RunEntity = new EntitySchema<RunRow>({ name: 'Run', tableName: 'runs', columns: {
   id, agent_id: ref, agent_version_id: ref, session_id: ref, request_id: { ...ref, nullable: true }, input: { type: 'text' }, context: { type: 'text', nullable: true },
+  model: { type: 'simple-json', nullable: true },
   cancel_requested: { type: 'boolean', default: false }, started_at: { ...time, nullable: true }, finished_at: { ...time, nullable: true },
   status: { type: 'varchar', length: 16 }, error: { type: 'text', nullable: true }, event_sequence: integer,
   owner_token: { type: 'varchar', length: 64, nullable: true }, active_session: { ...ref, nullable: true, unique: true },

@@ -8,6 +8,8 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { SessionAlreadyOwnedError, SessionPersistenceNotFoundError } from '@deepseek-ai/dsh-session-persistence'
 import { openPlatformDatabase } from '@dsh-cloud/database'
 import { databaseKey, databaseRecord, SESSION_CREDENTIAL, SecretBox } from '@dsh-cloud/platform'
+import { startEchoServer } from '../examples/echo-server.ts'
+import { setDefaultModel, setProvider } from '../apps/api/services/models.ts'
 import { AgentRuntime } from '../apps/agent-worker/runtime/index.ts'
 import { createAgent, createSession } from '../apps/api/services/agents.ts'
 import { sessionHistory } from '../apps/api/services/sessions.ts'
@@ -17,15 +19,19 @@ async function fixture(t: TestContext) {
   const platform = await openPlatformDatabase({ type: 'sqlite', path: join(dir, 'shared.sqlite') }, new SecretBox(randomBytes(32).toString('base64')))
   const { db, credentials } = platform
   const history = sessionHistory(credentials)
+  const echo = await startEchoServer()
   const workers: AgentRuntime[] = []
   t.after(async () => {
     for (const worker of workers) await worker.dispose()
     await history.close()
+    await echo.close()
     await db.close()
     await rm(dir, { recursive: true, force: true })
   })
   async function worker(name: string) {
     const { id } = await createAgent(platform, name)
+    await setProvider(credentials, id, 'echo', echo.provider)
+    await setDefaultModel(credentials, id, { provider: 'echo', model: 'echo-1' })
     const runtime = new AgentRuntime({ credentials, profileDir: resolve('examples/echo-agent'), agentId: id, slots: {} })
     workers.push(runtime)
     await runtime.init()

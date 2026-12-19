@@ -18,6 +18,8 @@ import { BASE_VERSION } from '@dsh-cloud/platform/profiles'
 import { VersionService } from '../apps/api/services/versions.ts'
 import type { RunAccepted, RunSnapshot, RunStreamEvent } from '@dsh-cloud/contracts'
 import { AgentRunHandler } from '../apps/agent-worker/run-handler.ts'
+import { startEchoServer } from '../examples/echo-server.ts'
+import { setDefaultModel, setProvider } from '../apps/api/services/models.ts'
 import { AgentRuntime } from '../apps/agent-worker/runtime/index.ts'
 import { ApiKeyService } from '../apps/api/services/api-keys.ts'
 import { createAgent, createSession } from '../apps/api/services/agents.ts'
@@ -32,6 +34,12 @@ const secrets = new SecretBox(randomBytes(32).toString('base64'))
 const platform = await openPlatformDatabase(config, secrets)
 const { db, credentials } = platform
 const agent = await createAgent(platform, 'echo')
+const echo = await startEchoServer()
+async function configureEcho(id: string) {
+  await setProvider(credentials, id, 'echo', echo.provider)
+  await setDefaultModel(credentials, id, { provider: 'echo', model: 'echo-1' })
+}
+await configureEcho(agent.id)
 const versions = new VersionService(db, join(dir, 'profiles'))
 const version = { id: randomUUID(), agent_id: agent.id, artifact_path: profileDir, base_version: BASE_VERSION,
   status: 'ready' as const, databases: '{}', created_at: Date.now() }
@@ -154,6 +162,7 @@ try {
   const stored = await runtime.context.sessionPersistence.stat(SessionId(sessionId))
   check(stored?.eventCount === history.events.length, `API and Worker see the same ${stored?.eventCount} events`)
 
+  await configureEcho(other.id)
   const otherRuntime = new AgentRuntime({ profileDir, credentials, agentId: other.id, slots: {} })
   try {
     await otherRuntime.init()
@@ -182,6 +191,7 @@ try {
   check(busyRejected, 'database rejects a second active run of the same session')
 } finally {
   await server.close()
+  await echo.close()
   await runtime.dispose()
   await db.close()
   rmSync(dir, { recursive: true, force: true })
