@@ -1,6 +1,6 @@
 import { lazy, memo, Suspense, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { Activity, ArrowDown, ArrowUp, ChevronRight, Layers, MessageSquare, MessageSquarePlus, SlidersHorizontal, Square } from 'lucide-react'
+import { Activity, ArrowDown, ArrowUp, ChartGantt, ChevronRight, Layers, MessageSquare, MessageSquarePlus, SlidersHorizontal, Square } from 'lucide-react'
 import { isTerminalRun, type AgentModels } from '@dsh-cloud/contracts'
 import { ModelSelect } from './Models'
 import { usePlatform, useWorkspace, type Agent } from '../api'
@@ -23,9 +23,14 @@ function Conversation({ agent, visible, reset }: { agent: Agent; visible: boolea
   if (!visible) return null
   return <div className="page-container playground-page">
     <PageHeader title="Playground" subtitle={agent.name + ' 的对话调试与实时事件'}>
-      {chat.session && <button className="btn btn-secondary" disabled={chat.busy && !chat.disconnected} onClick={reset}>
-        <MessageSquarePlus />新会话
-      </button>}
+      {chat.session && <div className="row">
+        {workspace.canEdit && <Link className="btn btn-secondary" to={`/${workspace.id}/traces/${agent.id}?session=${chat.session}`}>
+          <ChartGantt />查看 Trace
+        </Link>}
+        <button className="btn btn-secondary" disabled={chat.busy && !chat.disconnected} onClick={reset}>
+          <MessageSquarePlus />新会话
+        </button>
+      </div>}
     </PageHeader>
     {!agent.activeVersionId ? <EmptyState icon={Layers} title="还没有激活的版本" hint="上传 Profile、配置会话库并激活预检通过的版本后，即可开始调试。">
       <Link className="btn btn-primary" to={'/' + workspace.id + '/versions/' + agent.id}>前往版本管理</Link></EmptyState>

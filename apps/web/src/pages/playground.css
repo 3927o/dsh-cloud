@@ -1,5 +1,5 @@
 .playground-page { container-type: inline-size; padding-block: 24px 28px; }
-.playground-page .page-header { margin-bottom: 18px; }
+.playground-page .page-header { margin-bottom: 18px; flex-wrap: wrap; }
 .chat-pane { display: flex; flex-direction: column; height: clamp(420px, 62dvh, 960px); }
 .chat-pane:has(.context-drawer) { min-height: 490px; }
 .pane-topbar { flex-shrink: 0; min-height: 54px; padding: 8px 18px; }

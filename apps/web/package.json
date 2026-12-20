@@ -9,6 +9,10 @@
     "build": "npm run check && vite build"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-compaction-image-offload": "0.2.3-alpha.3",
+    "@deepseek-ai/dsh-llm": "0.2.3-alpha.3",
+    "@deepseek-ai/dsh-llm-retry": "0.2.3-alpha.3",
+    "@deepseek-ai/dsh-session": "0.2.3-alpha.3",
     "@dsh-cloud/contracts": "*",
     "@radix-ui/react-dialog": "^1.1.15",
     "@radix-ui/react-dropdown-menu": "^2.1.16",

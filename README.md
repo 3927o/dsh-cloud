@@ -33,7 +33,7 @@
 - **空间模型库**　所有者统一管理连接，每个 Agent 在「运行配置 → 模型」选择获准使用的模型及默认值。业务 API 与 Playground 可以在同一会话中切换模型，换网关或轮换密钥无需重新发布 Profile。
 - **上传即预检**　上传 `.tgz` 后先做静态检查，再安装依赖和启动预检。预检只提供空的只读凭据，允许获取数据库句柄，禁止实际读写。激活需要同时满足版本就绪和 Agent 已配置会话库。
 - **按版本切换**　新请求绑定当前激活版本。旧版本继续处理此前已受理的排队及运行中任务，全部结束后回收。
-- **执行与观测**　平台通过事务 Outbox 派发任务，同会话互斥，支持 `requestId` 幂等、取消及 SSE 断线续传。
+- **执行与观测**　平台通过事务 Outbox 派发任务，同会话互斥，支持 `requestId` 幂等、取消及 SSE 断线续传。成员与所有者可在[执行追踪](#执行追踪)查看历史调用、请求上下文与原始事件。
 
 ### 系统架构
 
@@ -148,7 +148,7 @@ npm run smoke
 
 **数据边界**　平台库保存 `agent_sessions` 归属索引和 Run 的输入、调用上下文、选择的模型及执行事件，用于调度、结果查询和 SSE 续传。API 先验证归属，再读取会话库中的 DSH 原生历史。Runtime 直接使用所配会话库，可访问其中全部会话。两个 Agent 配置相同的外部数据库即共享其中的数据。请为需要隔离的 Agent 分配独立数据库与账号，切勿把部署凭据配置给 Agent。
 
-**切换生效时机**　API 查询历史、Runtime 创建或打开会话时都会读取最新凭据。已打开的句柄使用原库直至关闭。历史消息留在原库，不自动迁移，也不按会话 ID 回查，切回原库可以查看原会话。API 和 Runtime 各自复用连接池，空闲一分钟后回收。
+**切换生效时机**　API 查询历史、Runtime 创建或打开会话时都会读取最新凭据。已打开的句柄使用原库直至关闭。平台只读当前绑定的会话库，切换前请自行迁移完整历史。API 和 Runtime 各自复用连接池，空闲一分钟后回收。
 
 **凭据存储**　模型连接和数据库连接在空间内各自加密保存。Agent 绑定资源时，平台在同一事务内生成该 Agent 的凭据。资源变更时，同一事务内更新所有关联副本，任意一条失败均回滚。`credentials` 表以 `(owner_id, key)` 为主键。平台分类 `kind` 与 DSH 记录类型 `record_kind` 分开存储。数据库连接配置和只读标志都保存在加密的 `GrantRecord.payload` 中。
 
@@ -391,6 +391,8 @@ tar -czf ../my-agent.tgz package.json pnpm-lock.yaml pnpm-workspace.yaml vendor 
 
 #### 执行追踪
 
+打开当前 Agent 的「执行追踪」，或在 Playground 发送消息后点击「查看 Trace」。工作台支持按会话和 Run 定位模型请求、工具调用与错误，详见[控制台说明](apps/web/README.md#执行追踪)。
+
 仅限当前工作空间的 `member` 和 `owner`，使用平台登录 Cookie。未登录返回 `401`，访客返回 `403`，非空间成员、Agent 不存在或会话不属于该 Agent 时返回 `404`。列表和详情均为只读，时间戳为 Unix 毫秒。
 
 | 方法 | 路径 | 说明 |
@@ -401,6 +403,8 @@ tar -czf ../my-agent.tgz package.json pnpm-lock.yaml pnpm-workspace.yaml vendor 
 列表只查平台库。每项含 `sessionId,createdAt,lastActiveAt,runCount,firstInput,latestRun,hasIssue`。最近活跃时间取各 Run 提交和结束时间的最大值。首条输入截取前 160 字符，最后一次 Run 含 `id,status,agentVersionId,model`。没有 Run 时，最近活跃时间取会话创建时间，输入和最后一次 Run 均为 `null`。
 
 详情中的 Run 含 `id,status,input,context,model,agentVersionId,requestId,createdAt,startedAt,finishedAt,updatedAt,seqStart,seqEnd,error`。`model` 仅表示显式选择，实际模型见 `request/header`。`seqStart` 和 `seqEnd` 是 Worker 已提交的原生事件闭区间，无记录时为 `null`。会话库与平台库独立提交，区间可能暂时缺失。会话库读取状态 `state` 为 `ok`、`empty`（尚无事件）、`not_configured`（未绑定）或 `unavailable`（读取失败）。后三种状态仍返回 `200`、平台 Run 和空事件列表，未读到会话头时 `header` 为 `null`。追踪使用只读连接，连接超时为 5 秒，PostgreSQL 单次查询也限时 5 秒。
+
+会话库保存原始 DSH 记录。插件的纯信息事件须标记 `ignorable: true`，才能在当前 DSH 未注册该类型时持久化并恢复会话。未知的必填事件仍会被拒绝。业务输入、`context`、模型消息、工具参数和插件内容会向有追踪权限的人展示，请勿写入密钥。
 
 #### 模型连接
 

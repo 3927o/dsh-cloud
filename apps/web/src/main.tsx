@@ -1,9 +1,9 @@
-import { StrictMode, useEffect, useRef, useState } from 'react'
+import { lazy, StrictMode, Suspense, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { HashRouter, Link, Navigate, Route, Routes, useNavigate, useParams } from 'react-router'
 import { QueryClient, QueryClientProvider, useIsFetching, useQueryClient } from '@tanstack/react-query'
 import * as Dropdown from '@radix-ui/react-dropdown-menu'
-import { Boxes, Check, ChevronDown, Database, Layers, LayoutGrid, RefreshCw, Users, SlidersHorizontal, SquareTerminal, type LucideIcon } from 'lucide-react'
+import { Boxes, ChartGantt, Check, ChevronDown, Database, Layers, LayoutGrid, RefreshCw, Users, SlidersHorizontal, SquareTerminal, type LucideIcon } from 'lucide-react'
 import type { User, Workspace } from '@dsh-cloud/contracts'
 import { WorkspaceContext, cache, usePlatform, useUser, useWorkspace, type Agent, type SystemInfo } from './api'
 import { AgentAvatar, Brand, Feedback, short } from './ui'
@@ -19,6 +19,8 @@ import { Agents } from './pages/Agents'
 import { Versions } from './pages/Versions'
 import { Config } from './pages/Config'
 import { Playground } from './pages/Playground'
+
+const Traces = lazy(() => import('./pages/traces/Traces'))
 
 function App() {
   const user = useUser()
@@ -61,6 +63,7 @@ const workspacePages = [
 const agentPages = [
   { id: 'versions', title: '版本管理', compact: '版本', Icon: Layers },
   { id: 'config', title: '运行配置', compact: '配置', Icon: SlidersHorizontal },
+  { id: 'traces', title: '执行追踪', compact: '追踪', Icon: ChartGantt },
   { id: 'playground', title: 'Playground', compact: '调试', Icon: SquareTerminal },
 ]
 const pages: { id: string; title: string; compact?: string; Icon: LucideIcon }[] = [...workspacePages, ...agentPages]
@@ -85,7 +88,8 @@ function Dashboard({ user, spaces, system }: { user: User; spaces: Workspace[]; 
     document.title = [pages.find(p => p.id === page)?.title, agentPages.some(p => p.id === page) && agent?.name, 'dsh-cloud'].filter(Boolean).join(' · ')
   }, [page, agent?.name])
   const link = (view: string) => `/${space.id}/${view}` + (agent ? '/' + agent.id : '')
-  if (!pages.some(p => p.id === page) || (!isPending && !error && !agent && agentPages.some(p => p.id === page))) return <Navigate replace to={link('agents')} />
+  const visiblePages = space.canEdit ? pages : pages.filter(item => item.id !== 'traces')
+  if (!visiblePages.some(p => p.id === page) || (!isPending && !error && !agent && agentPages.some(p => p.id === page))) return <Navigate replace to={link('agents')} />
   return <div className="app-shell">
     <button className="skip-link" onClick={() => workspace.current?.focus()}>跳到主要内容</button>
     <Link className="brand-link" to={link('agents')} aria-label="dsh-cloud 首页"><Brand /></Link>
@@ -119,7 +123,7 @@ function Dashboard({ user, spaces, system }: { user: User; spaces: Workspace[]; 
     </header>
     <aside className="sidebar" aria-label="主导航">
       <nav aria-label="工作区">
-        {pages.map(({ id, title, compact, Icon }, index) => <div key={id}>
+        {visiblePages.map(({ id, title, compact, Icon }, index) => <div key={id}>
           {(index === 0 || index === workspacePages.length) && <div className="nav-group-title">{index === 0 ? '工作空间' : '当前 Agent'}</div>}
           {!agent && index >= workspacePages.length ? <span className="nav-item" aria-disabled="true"><Icon /><NavLabel title={title} compact={compact} /></span> :
           <Link className={'nav-item' + (page === id ? ' is-active' : '')} to={link(id)} aria-label={title} aria-current={page === id ? 'page' : undefined}>
@@ -145,6 +149,7 @@ function Dashboard({ user, spaces, system }: { user: User; spaces: Workspace[]; 
         {page === 'members' && <Members userId={user.id} />}
         {page === 'versions' && <Versions agent={agent} system={system} />}
         {page === 'config' && <Config agent={agent} />}
+        {page === 'traces' && <Suspense fallback={<Feedback />}><Traces agent={agent} /></Suspense>}
         {agent && <Playground key={agent.sessionDatabaseVersion} agent={agent} visible={page === 'playground'} />}
       </>}
     </main>

@@ -98,7 +98,7 @@
   .brand-link .brand-mark { font-size: 0; gap: 0; }
   .brand-mark img { width: 28px; height: 28px; }
   .sidebar { padding: 0 4px env(safe-area-inset-bottom); border: 0; border-top: 1px solid var(--border-default); background: var(--bg-surface); }
-  .sidebar nav { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); }
+  .sidebar nav { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); }
   .sidebar-footer, .nav-group-title, .nav-badge, .topbar-left > .muted { display: none; }
   .nav-item { flex-direction: column; justify-content: center; gap: 4px; margin: 0; height: 62px; padding: 0; font-size: 12px; }
   .nav-item:focus-visible { outline-offset: -3px; }
