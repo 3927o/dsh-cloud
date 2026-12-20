@@ -25,6 +25,9 @@ export interface RunRow {
   status: RunStatus
   error: string | null
   event_sequence: number
+  session_seq_start: number | null
+  session_seq_end: number | null
+  has_issue: boolean
   owner_token: string | null
   /** Claimed at submission, released after execution and disposal. */
   active_session: string | null
@@ -39,9 +42,13 @@ export const RunEntity = new EntitySchema<RunRow>({ name: 'Run', tableName: 'run
   model: { type: 'simple-json', nullable: true },
   cancel_requested: { type: 'boolean', default: false }, started_at: { ...time, nullable: true }, finished_at: { ...time, nullable: true },
   status: { type: 'varchar', length: 16 }, error: { type: 'text', nullable: true }, event_sequence: integer,
+  session_seq_start: { type: 'integer', nullable: true }, session_seq_end: { type: 'integer', nullable: true },
+  has_issue: { type: 'boolean', default: false },
   owner_token: { type: 'varchar', length: 64, nullable: true }, active_session: { ...ref, nullable: true, unique: true },
   created_at: time, updated_at: time,
-}, uniques: [{ columns: ['session_id', 'request_id'] }], indices: [{ columns: ['session_id', 'status'] }, { columns: ['agent_id', 'status'] }] })
+}, uniques: [{ columns: ['session_id', 'request_id'] }], indices: [
+  { columns: ['session_id', 'status'] }, { columns: ['agent_id', 'status'] }, { columns: ['agent_id', 'session_id', 'created_at'] },
+] })
 
 export const RunEventEntity = new EntitySchema<RunEventRow>({ name: 'RunEvent', tableName: 'run_events', columns: {
   run_id: id, sequence: { ...integer, primary: true }, type: { type: 'varchar', length: 32 }, data: { type: 'text' }, time,

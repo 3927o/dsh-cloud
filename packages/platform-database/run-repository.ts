@@ -5,6 +5,7 @@ import { RunEntity, RunEventEntity, type RunRow } from './entities.ts'
 
 export class RunOwnershipLostError extends Error {}
 export type TimedEvent = { event: RunEventPayload; time: number }
+export interface SessionBatch { seqStart: number; seqEnd: number; hasIssue: boolean }
 export function toSnapshot(row: RunRow): RunSnapshot {
   return { id: row.id, agentId: row.agent_id, agentVersionId: row.agent_version_id, sessionId: row.session_id,
     status: row.status, input: row.input, model: row.model, error: row.error, lastEventSeq: row.event_sequence,
@@ -40,11 +41,17 @@ export class RunRepository {
     const result = await this.runs.update({ id, status: 'queued' }, { status: 'running', owner_token: token, started_at: Date.now(), updated_at: Date.now() })
     if (result.affected !== 1) throw new RunOwnershipLostError(`Run ${id} has already started`)
   }
-  async commitOwned(id: string, token: string, events: TimedEvent[], settle?: { status: TerminalRunStatus; error: string | null }): Promise<void> {
+  async commitOwned(id: string, token: string, events: TimedEvent[], batch: SessionBatch | undefined,
+    settle?: { status: TerminalRunStatus; error: string | null }): Promise<void> {
     const row = await this.lock(id)
     if (!row || row.status !== 'running' || row.owner_token !== token) throw new RunOwnershipLostError(`Run ${id} ownership lost`)
     await this.runs.update({ id, owner_token: token, status: 'running' }, {
       event_sequence: row.event_sequence + events.length, updated_at: Date.now(),
+      ...(batch && {
+        session_seq_start: Math.min(row.session_seq_start ?? batch.seqStart, batch.seqStart),
+        session_seq_end: Math.max(row.session_seq_end ?? batch.seqEnd, batch.seqEnd),
+        has_issue: row.has_issue || batch.hasIssue,
+      }),
       ...(settle ? { status: settle.status, error: settle.error, active_session: null, owner_token: null, finished_at: Date.now() } : {}),
     })
     await this.insertEvents(id, row.event_sequence, events)

@@ -1,6 +1,19 @@
 import type { AssistantStreamFrame, AgentRuntimeEvent } from '@dsh-cloud/contracts/runtime'
 import type { RunEventPayload } from '@dsh-cloud/contracts'
-import type { TimedEvent } from '@dsh-cloud/platform-database'
+import type { SessionBatch, TimedEvent } from '@dsh-cloud/platform-database'
+
+export function sessionBatch(events: TimedEvent[]) {
+  let batch: SessionBatch | undefined
+  for (const { event } of events) {
+    if (event.type !== 'session.event') continue
+    const { seq, type, data } = event.data as { seq: number; type: string; data: { message?: { isError?: boolean } } }
+    batch ??= { seqStart: seq, seqEnd: seq, hasIssue: false }
+    batch.seqStart = Math.min(batch.seqStart, seq)
+    batch.seqEnd = Math.max(batch.seqEnd, seq)
+    batch.hasIssue ||= type === 'llm/retry' || (type === 'tool/result' && data.message?.isError === true)
+  }
+  return batch
+}
 
 export function toRunEvent(input: AgentRuntimeEvent): RunEventPayload {
   if (input.type === 'assistant-stream') return { type: 'assistant.stream', data: input.frame }

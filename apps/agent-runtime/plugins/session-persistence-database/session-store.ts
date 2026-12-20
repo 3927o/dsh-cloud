@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { hostname } from 'node:os'
 import type { Database, DatabaseQuery } from '@dsh-cloud/profile-base'
 import { SessionRepository, type SessionRow, type WriterRow } from '@dsh-cloud/database/session'
-import { KNOWN_SESSION_EVENT_TYPES, SessionLogOffset, type SessionEvent, type SessionHeader, type SessionId } from '@deepseek-ai/dsh-session'
+import { SessionLogOffset, type SessionEvent, type SessionHeader, type SessionId } from '@deepseek-ai/dsh-session'
 import {
   SessionAlreadyExistsError, SessionAlreadyOwnedError, SessionFormatUnsupportedError,
   SessionOwnershipLostError, SessionPersistenceCorruptionError, SessionPersistenceNotFoundError,
@@ -130,9 +130,6 @@ export class SessionStore {
     })
   }
   append(id: SessionId, token: string, batch: readonly SessionEvent[]): Promise<void> {
-    for (const event of batch) {
-      if (!KNOWN_SESSION_EVENT_TYPES.has(event.type)) throw new Error(`Custom SessionEvent is not supported: ${event.type}`)
-    }
     return this.db.transaction(async tx => {
       const repo = new SessionRepository(tx)
       await repo.lock(id)

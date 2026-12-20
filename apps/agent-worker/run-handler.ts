@@ -3,7 +3,7 @@ import type { DatabaseAccess } from '@dsh-cloud/database-client'
 import { RunRepository, RunOwnershipLostError, type TimedEvent } from '@dsh-cloud/platform-database'
 import { isTerminalRun, type RunEventPayload, type TerminalRunStatus } from '@dsh-cloud/contracts'
 import type { AgentExecutor } from '@dsh-cloud/contracts/runtime'
-import { appendEvent, toRunEvent } from './event-buffer.ts'
+import { appendEvent, sessionBatch, toRunEvent } from './event-buffer.ts'
 
 export class RunCancelled extends Error {}
 const BATCH_MS = 100
@@ -89,7 +89,8 @@ export class AgentRunHandler {
     return 'done'
   }
   private commit(id: string, token: string, events: TimedEvent[], settle?: { status: TerminalRunStatus; error: string | null }): Promise<void> {
-    return this.db.transaction(manager => new RunRepository(manager).commitOwned(id, token, events, settle))
+    const batch = sessionBatch(events)
+    return this.db.transaction(manager => new RunRepository(manager).commitOwned(id, token, events, batch, settle))
   }
   async deliveryFailed(id: string, error: Error): Promise<void> {
     console.error(`[AgentRun] Delivery failed for ${id}:`, error)
