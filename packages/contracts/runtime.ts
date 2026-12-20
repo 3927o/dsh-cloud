@@ -34,9 +34,14 @@ const record = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('api-key'), key: z.string().optional(), env: z.record(z.string(), z.string()).optional() }),
 ])
 
-// Only the Worker can emit Run lifecycle events. The DSH payload itself stays native.
+// Validate the fields indexed by the Worker without stripping native DSH data.
+const toolResult = z.object({ message: z.object({ isError: z.boolean().optional() }) })
+const sessionEvent = z.looseObject({ type: z.string(), seq: z.int32().nonnegative(), data: z.unknown() })
+  .refine(event => event.type !== 'tool/result' || toolResult.safeParse(event.data).success)
+
+// Only the Worker can emit Run lifecycle events.
 const event = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('session'), event: z.looseObject({ type: z.string(), data: z.unknown() }) }),
+  z.object({ type: z.literal('session'), event: sessionEvent }),
   z.object({ type: z.literal('assistant-stream'), frame: z.looseObject({
     type: z.enum(['start', 'chunk', 'end']), attemptId: z.string(),
     chunk: z.looseObject({ type: z.string() }).optional(),
