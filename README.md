@@ -359,13 +359,13 @@ tar -czf ../my-agent.tgz package.json pnpm-lock.yaml pnpm-workspace.yaml vendor 
 
 ### C. 平台管理手册（Platform API）
 
-打开[控制台](http://127.0.0.1:3000/console/)注册或登录。控制台与 `/platform/*` 同源部署，开发时由 Vite 代理，详见[控制台说明](apps/web/README.md)。使用空的 PostgreSQL 或 MySQL 平台库，当前结构版本为 12。账号开放注册，注册者即可上传 Profile，请将**整个站点和 API** 限制在可信网络内。
+打开[控制台](http://127.0.0.1:3000/console/)注册或登录。控制台与 `/platform/*` 同源部署，开发时由 Vite 代理，详见[控制台说明](apps/web/README.md)。使用空的 PostgreSQL 或 MySQL 平台库，当前结构版本为 13。账号开放注册，注册者即可上传 Profile，请将**整个站点和 API** 限制在可信网络内。
 
 #### 登录和权限
 
 用户名为 3～32 位英文字母、数字、下划线或连字符，统一转小写。密码为 8～128 位，服务端使用随机盐和 scrypt 保存哈希。注册和登录成功返回 `{id,username,displayName}`，并设置为期 7 天的 `dsh_session`（HttpOnly、SameSite=Lax、Path=/platform）。所有写请求都必须携带与站点一致的 `Origin`，包括注册和登录。未登录返回 `401`，来源不符或角色不足返回 `403`，非成员访问空间或 Agent 返回 `404`。
 
-注册时自动创建工作空间，创建者为所有者。所有者（`owner`）管理空间、成员、模型库和数据库池。成员（`member`）和所有者都能管理 Agent、版本、模型授权、数据库绑定、凭据和 API Key。访客（`viewer`）可以查看成员、Agent 与配置概览，也可以在 Playground 对话。访客不能修改配置或查看 API Key。退出或调整角色后，权限从下一次请求起生效。退出空间不会吊销已经签发的业务 Key。
+注册时自动创建工作空间，创建者为所有者。所有者（`owner`）管理空间、成员、模型库和数据库池。成员（`member`）和所有者都能管理 Agent、版本、模型授权、数据库绑定、凭据和 API Key。访客（`viewer`）可以查看成员、Agent 与配置概览，也可以在 Playground 对话。访客不能修改配置、查看 API Key 或执行追踪。退出或调整角色后，权限从下一次请求起生效。退出空间不会吊销已经签发的业务 Key。
 
 下表均相对 `/platform`。请求体默认使用 JSON，成功默认返回 `200`，无正文的写操作返回 `204`。失败信息见 `message`。
 
@@ -388,6 +388,19 @@ tar -czf ../my-agent.tgz package.json pnpm-lock.yaml pnpm-workspace.yaml vendor 
 #### 部署与调试
 
 在 Agents 创建 Agent，上传 Profile 压缩包并等待预检通过。配置模型、会话库和所需业务凭据后激活版本。Playground 直接使用登录态，业务系统在「运行配置」签发专用 Key。调试接口在 `/platform/agents/:id/playground` 下提供 `POST /sessions`、`POST /sessions/:sessionId/runs`、`POST /runs/:runId/cancel` 和 `GET /runs/:runId/events`，请求、返回值和 SSE 续传规则见下文同名业务接口。
+
+#### 执行追踪
+
+仅限当前工作空间的 `member` 和 `owner`，使用平台登录 Cookie。未登录返回 `401`，访客返回 `403`，非空间成员、Agent 不存在或会话不属于该 Agent 时返回 `404`。列表和详情均为只读，时间戳为 Unix 毫秒。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/platform/agents/:agentId/sessions` | 返回 `{sessions,hasMore}`，按最近活跃时间、会话 ID 倒序。可选 `page` 从 1 开始，默认 1，最大 2147483647。每页 `limit` 默认 20，范围 1～100。用 `q` 搜索会话 ID、任一 Run ID 或首条完整输入中的字串（最多 256 字符），`hasIssue=true` 限定有失败、模型重试或工具报错的会话。非法参数返回 `400` |
+| GET | `/platform/agents/:agentId/sessions/:sessionId/trace` | 返回 `{sessionId,runs,state,header,events}`，Run 按创建时间升序，原生事件按 `seq` 升序。事件来自当前会话库，包含未精简的流式记录 |
+
+列表只查平台库。每项含 `sessionId,createdAt,lastActiveAt,runCount,firstInput,latestRun,hasIssue`。最近活跃时间取各 Run 提交和结束时间的最大值。首条输入截取前 160 字符，最后一次 Run 含 `id,status,agentVersionId,model`。没有 Run 时，最近活跃时间取会话创建时间，输入和最后一次 Run 均为 `null`。
+
+详情中的 Run 含 `id,status,input,context,model,agentVersionId,requestId,createdAt,startedAt,finishedAt,updatedAt,seqStart,seqEnd,error`。`model` 仅表示显式选择，实际模型见 `request/header`。`seqStart` 和 `seqEnd` 是 Worker 已提交的原生事件闭区间，无记录时为 `null`。会话库与平台库独立提交，区间可能暂时缺失。会话库读取状态 `state` 为 `ok`、`empty`（尚无事件）、`not_configured`（未绑定）或 `unavailable`（读取失败）。后三种状态仍返回 `200`、平台 Run 和空事件列表，未读到会话头时 `header` 为 `null`。追踪使用只读连接，连接超时为 5 秒，PostgreSQL 单次查询也限时 5 秒。
 
 #### 模型连接
 

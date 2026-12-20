@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import type { Role } from '@dsh-cloud/contracts'
 import { PlatformError } from '@dsh-cloud/platform'
 import { requireAgent } from '@dsh-cloud/platform-database'
-import type { ServerOptions } from '../server.ts'
+import type { ApiServices } from '../server.ts'
 import { authenticate, type Identity } from '../services/auth.ts'
 import { requireRole } from '../services/workspaces.ts'
 import { authRoutes } from './auth.ts'
@@ -11,13 +11,14 @@ import { databaseRoutes } from './databases.ts'
 import { modelRoutes } from './models.ts'
 import { agentRoutes } from './agents.ts'
 import { playgroundRoutes } from './playground.ts'
+import { traceRoutes } from './traces.ts'
 
 declare module 'fastify' {
   interface FastifyContextConfig { public?: boolean; role?: Role }
   interface FastifyRequest { identity: Identity; workspaceId: string }
 }
 
-export async function platformRoutes(server: FastifyInstance, options: ServerOptions) {
+export async function platformRoutes(server: FastifyInstance, options: ApiServices) {
   const { db, cookieSecure } = options
   server.addHook('onRequest', async (request, reply) => {
     reply.header('Cache-Control', 'no-store')
@@ -47,5 +48,6 @@ export async function platformRoutes(server: FastifyInstance, options: ServerOpt
   modelRoutes(server, options)
   databaseRoutes(server, options)
   agentRoutes(server, options)
+  traceRoutes(server, options)
   await server.register(playgroundRoutes, { ...options, prefix: '/agents/:agentId/playground' })
 }

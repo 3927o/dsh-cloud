@@ -2,12 +2,9 @@ import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { PlatformError } from '@dsh-cloud/platform'
 import type { RunRequest } from '@dsh-cloud/contracts'
 import { conversationRoutes, inputSchema } from '../conversation.ts'
-import { sessionHistory } from '../services/sessions.ts'
-import type { ServerOptions } from '../server.ts'
+import type { ApiServices } from '../server.ts'
 
-export async function runRoutes(server: FastifyInstance, { runs, db, apiKeys, credentials }: Pick<ServerOptions, 'runs' | 'db' | 'apiKeys' | 'credentials'>) {
-  const history = sessionHistory(credentials)
-  server.addHook('onClose', () => history.close())
+export async function runRoutes(server: FastifyInstance, { runs, db, apiKeys, history }: ApiServices) {
   const identities = new WeakMap<FastifyRequest, string>()
   const agentId = (request: FastifyRequest) => identities.get(request)!
   const invokes = new Set<AbortController>()

@@ -18,6 +18,9 @@ export class RunRepository {
   private get runs() { return this.manager.getRepository(RunEntity) }
   private get events() { return this.manager.getRepository(RunEventEntity) }
   find(id: string) { return this.runs.findOneBy({ id }) }
+  forSession(agentId: string, sessionId: string) {
+    return this.runs.find({ where: { agent_id: agentId, session_id: sessionId }, order: { created_at: 'ASC', id: 'ASC' } })
+  }
   findByRequest(sessionId: string, requestId: string) { return this.runs.findOneBy({ session_id: sessionId, request_id: requestId }) }
   async lock(id: string) {
     await this.runs.update({ id }, { updated_at: () => 'updated_at' })

@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import type { DatabaseRegistry } from './registry.ts'
-import type { DatabaseClient, DatabaseConfig, DatabaseConnection, DatabaseModels, DatabaseQuery, EntityManager } from './types.ts'
+import type { DatabaseClient, DatabaseConfig, DatabaseConnection, DatabaseModels, DatabaseOptions, DatabaseQuery, EntityManager } from './types.ts'
 
-interface Target { config: DatabaseConfig; readonly: boolean }
+interface Target extends Pick<DatabaseOptions, 'probe'> { config: DatabaseConfig; readonly: boolean }
 interface Entry {
   client: Promise<DatabaseClient>
   users: number
@@ -37,12 +37,12 @@ export class DatabasePool {
 
   async acquire(target: Target): Promise<DatabaseConnection & { release(): void }> {
     if (this.closed) throw new Error('Database pool is closing')
-    const { config, readonly } = target
+    const { config, readonly, probe = false } = target
     const resolved = this.drivers.resolve(config)
-    const key = createHash('sha256').update(JSON.stringify([config.type, ...resolved.key, readonly])).digest('hex')
+    const key = createHash('sha256').update(JSON.stringify([config.type, ...resolved.key, readonly, probe])).digest('hex')
     let entry = this.entries.get(key)
     if (!entry) {
-      const client = resolved.open({ readonly, models: this.models?.(config) })
+      const client = resolved.open({ readonly, probe, models: this.models?.(config) })
       entry = { client, users: 0 }
       this.entries.set(key, entry)
       client.catch(() => this.entries.delete(key))

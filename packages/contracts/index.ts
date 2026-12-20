@@ -20,3 +20,4 @@ export interface RunSnapshot {
 }
 export * from './models.ts'
 export * from './workspaces.ts'
+export * from './traces.ts'
