@@ -76,6 +76,7 @@ flowchart LR
 
 - `apps/api` 提供 HTTP 和 SSE 接口。`services` 负责 Agent、版本、凭据、数据库绑定、运行及控制台业务。
 - `apps/web` 提供 React + TypeScript 控制台，用于管理 Agent、版本和配置，以及使用登录态运行 Playground。
+- `apps/cli` 提供 `dsc init`、Profile 模板与独立安装包的构建入口。
 - `apps/agent-worker` 负责版本编排、队列消费、WebSocket 通道、凭据鉴权和 Run 状态机。
 - `apps/agent-runtime` 负责 Profile 预检和运行，包含 Cordis、DSH、会话持久化、模型及数据库插件。
 - `packages/runtime-driver` 统一实现安装、预检和正式实例的启动及清理，处理产物复制和回连地址。
@@ -116,6 +117,7 @@ node --test scripts/*.test.ts
 npm run smoke
 ```
 
+- `npm run build` 构建 CLI 和控制台。CLI 构建时会编译并打包 `packages/profile-base`。单独运行 `npm run cli:pack` 即可生成供开发者安装的 `artifacts/dsh-cloud-cli-0.0.0.tgz`，用法见[开发一个 Agent Profile](#b-开发一个-agent-profile无需平台源码)。
 - `npm run profiles:prepare` 将本地 `packages/profile-base` 打包到 `examples/platform-guide/vendor/`，并更新示例的 `pnpm-lock.yaml`。上传步骤见[打包和运行](examples/platform-guide/README.md#打包和运行)。
 - 运行测试和冒烟检查需要本机 Docker。两条命令自动启动临时 `postgres:17-alpine` 容器，每个用例独立建库，结束后移除容器。它们不使用部署配置，平台运行和上传预检也不依赖 Docker。
 - `node --test scripts/*.test.ts` 验证 Agent 隔离、凭据串行修改、会话切库和写租约、只读业务库、事务更新和连接回收。
@@ -191,7 +193,19 @@ npm run start:worker
 
 ### B. 开发一个 Agent Profile（无需平台源码）
 
-外部开发者不需要克隆 `dsh-cloud` 源码，只需创建一个标准 Profile 目录，打包上传即可。完整最小示例见 [examples/platform-guide/](examples/platform-guide/)。
+安装 Node.js 24+ 和 pnpm（已验证 10.13.1），从平台方取得 CLI 压缩包。在压缩包所在目录执行以下命令，无需平台账号或源码。
+
+```sh
+npm install --global ./dsh-cloud-cli-0.0.0.tgz
+dsc init my-agent
+cd my-agent
+```
+
+`dsc init <目录>` 接受新目录或空目录，遇到已有文件会指出冲突并停止。它会安装依赖、生成锁文件并运行平台的静态检查。安装失败时保留已生成的文件，按终端提示在项目目录重试 pnpm 命令即可。
+
+在 `cordis.patch.yml` 修改系统提示词，在 `plugins/count-characters.ts` 修改示例工具。`count_characters` 按 Unicode 码点统计文本长度，无需外部服务。请把 `vendor/` 中的底座压缩包、`pnpm-workspace.yaml` 和 `pnpm-lock.yaml` 一起提交。Git 默认忽略 `node_modules/` 和 `.dsh-cloud/` 中的全部本地数据。
+
+当前 CLI 仅提供 `init`。已有 Profile 无需重新初始化，可以直接按下文[打包上传](#7-打包-profile)。手动创建项目时可参考[平台介绍 Agent](examples/platform-guide/) 和以下文件说明。
 
 #### 1. 目录结构
 
@@ -347,10 +361,9 @@ try {
 
 #### 7. 打包 Profile
 
-压缩包**根目录必须直接是 `package.json`**（不能多套一层目录），不包含 `node_modules`、`.git` 或符号链接（上限 64 MiB）：
+压缩包**根目录必须直接包含 `package.json`**（不能多套一层目录），上限 64 MiB。只打包运行所需文件，排除 `.dsh-cloud/`、`.env`、`node_modules/`、`.git/` 和符号链接。在 Profile 根目录运行以下命令。
 
 ```sh
-cd my-agent
 tar -czf ../my-agent.tgz package.json pnpm-lock.yaml pnpm-workspace.yaml vendor cordis.patch.yml plugins
 ```
 （若基础包已发布至 npm，打包列表省略 `pnpm-workspace.yaml` 和 `vendor`。）

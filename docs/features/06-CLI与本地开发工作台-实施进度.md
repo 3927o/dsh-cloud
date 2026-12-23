@@ -1,0 +1,35 @@
+# CLI 与本地开发工作台实施进度
+
+依据[专题 06 设计方案](./06-CLI与本地开发工作台-设计方案.md)第六节推进。当前可用命令为 [`dsc init <目录>`](../../README.md#b-开发一个-agent-profile无需平台源码)。
+
+## 1. 范围与状态
+
+| 步骤 | 范围 | 状态 |
+|---|---|---|
+| 1 | CLI 独立分发、`init`、Profile 模板和项目本地目录 | 待评审 |
+| 2 | 共享 Runtime、本地宿主与开发配置 | 未实施 |
+| 3 | Web 工作台与代码重载 | 未实施 |
+| 4 | 重跑上一轮 | 未实施 |
+| 5 | `deploy` 与完整流程 | 未实施 |
+
+## 2. 已生效的决定
+
+2026-12-23，步骤 1。
+
+- 方案要求 CLI 可脱离平台源码安装。使用 `npm run cli:pack` 生成独立的 npm 压缩包。构建时把平台静态检查和底座清单打进 CLI，与示例共用底座打包流程。模板中 Cordis、DSH 工具包和底座的精确版本取自同一份清单，用户无需从 npm 安装未发布的平台包。
+- 方案把静态检查列为验收条件。`init` 安装完成后直接调用平台的 `inspectProfile`，让开发者创建项目时就能发现依赖或 YAML 问题。安装时禁用依赖脚本和 pnpmfile，允许生成首份锁文件。安装失败保留项目并提示原地重试，避免清理用户文件。
+- 按方案在 `.dsh-cloud/` 内先写入内容为 `*` 的 `.gitignore`，其他本地数据按需生成。新项目根目录的 `.gitignore` 只忽略 `node_modules/`，方便直接提交其余文件。已有 Profile 无需执行 `init`，本地目录的创建独立于模板写入与安装。
+
+## 3. 验证记录
+
+2026-12-23，步骤 1。使用 Node.js 24.18.0、pnpm 10.13.1、本机依赖缓存和仓库外临时目录。
+
+| 验证 | 预期与结果 |
+|---|---|
+| 干净源码执行 `npm ci --offline --ignore-scripts`、`npm run cli:pack`、`npm run profiles:prepare` 和 `npm run check` | 工作区命令可用，CLI 打包、控制台构建与类型检查通过。CLI 和示例的底座压缩包逐字节相同，示例锁文件未变 |
+| 临时前缀执行 `npm install --global --offline --prefix "$prefix" ./dsh-cloud-cli-0.0.0.tgz`，从仓库外运行 `dsc init my-agent`、`dsc init .` | 新目录、已有空目录、中文及空格路径均成功。非空目录（含仅有隐藏文件）、同名文件、错误参数均被拒绝，原文件未变。缺 pnpm、安装失败和无效锁文件均返回非零退出码 |
+| `git check-ignore -v`、`git ls-files --others --exclude-standard`，按 Git 可见清单复制后执行 `pnpm install --offline --frozen-lockfile --ignore-scripts --ignore-pnpmfile` | Git 忽略全部本地数据和依赖目录，保留底座包与锁文件。干净副本冻结安装成功。对已有平台介绍 Profile 的临时副本重复准备本地目录，原配置、根忽略规则和本地记录均保留 |
+| 按[手册](../../README.md#7-打包-profile)打包并解压，冻结安装。一次性 Node 命令调用 `auditProfile`、`runtimeDriver().preflight` 和 `ctx.tools.execute` | 归档不含本地数据与依赖目录。新旧 Profile 四项静态检查、隔离预检均通过，无警告或错误。示例工具 `count_characters` 对含两个汉字、空格、单个表情和换行的输入返回 5 |
+| `node --test scripts/*.test.ts`、`npm run smoke`、`npm run smoke -- <新项目副本>` | 10 项既有测试全部通过，无跳过。使用临时 PostgreSQL 和本地回显模型，原示例和新项目均通过两轮对话、Runtime 重启续聊、会话隔离和 SSE 续传等检查 |
+
+## 4. 评审记录

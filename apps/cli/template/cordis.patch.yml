@@ -1,0 +1,11 @@
+- id: system-prompt
+  config:
+    includeHarnessIdentity: false
+    includeRuntimeContext: false
+    personaPrefix: |-
+      你是一个简洁的写作助手，用用户的语言回答。
+      用户询问文本长度时，调用 count_characters 统计原文，保留空格和换行。
+
+- insert:
+    - id: count-characters
+      name: ./plugins/count-characters.ts

@@ -1,12 +1,11 @@
 import { readFile, readdir } from 'node:fs/promises'
-import { createRequire } from 'node:module'
 import { join, relative } from 'node:path'
+import base from '@dsh-cloud/profile-base/package.json' with { type: 'json' }
 import { isScalar, LineCounter, parse, parseDocument, visit } from 'yaml'
 
-const require = createRequire(import.meta.url)
-const base = require('@dsh-cloud/profile-base/package.json') as { version: string; dependencies: Record<string, string> }
 export const BASE_VERSION = base.version
-export const DSH_VERSION = base.dependencies['@deepseek-ai/dsh-agent']!
+export const DSH_VERSION = base.dependencies['@deepseek-ai/dsh-agent']
+const sharedVersions: Record<string, string> = base.dependencies
 const forbidden = /^(pg|postgres|mysql|mysql2|better-sqlite3|sqlite3|mariadb|oracledb|tedious|@libsql\/client)$|^@deepseek-ai\/dsh-(session-persistence-.+|credentials-local|database.*)$/
 
 async function readProfile(dir: string) {
@@ -67,7 +66,7 @@ export async function auditProfile(dir: string) {
       const [, name, raw] = match
       const version = raw.split('(')[0]
       if (forbidden.test(name)) banned.add(name)
-      const expected = name.startsWith('@deepseek-ai/dsh-') ? DSH_VERSION : base.dependencies[name]
+      const expected = name.startsWith('@deepseek-ai/dsh-') ? DSH_VERSION : sharedVersions[name]
       if (expected) {
         if (version !== expected) issues.push(`Version mismatch: ${name}@${version}, expected ${expected}`)
         versions[name] = version

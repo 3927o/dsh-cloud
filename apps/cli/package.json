@@ -1,0 +1,19 @@
+{
+  "name": "@dsh-cloud/cli",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "bin": { "dsc": "bin/dsc.js" },
+  "files": ["bin", "dist", "template/cordis.patch.yml", "template/pnpm-workspace.yaml", "template/plugins/*.ts", "template/vendor/dsh-cloud-profile-base.tgz"],
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "build": "node build.ts",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@dsh-cloud/platform": "*",
+    "@dsh-cloud/profile-base": "0.2.3-alpha.3-1",
+    "rolldown": "1.4.0",
+    "yaml": "^2.9.1"
+  }
+}

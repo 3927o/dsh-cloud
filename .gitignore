@@ -1,4 +1,6 @@
 node_modules/
+apps/cli/dist/
+apps/cli/template/vendor/
 apps/web/dist/
 data/
 .env
