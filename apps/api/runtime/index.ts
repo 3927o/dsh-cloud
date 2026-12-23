@@ -26,7 +26,7 @@ export async function runRoutes(server: FastifyInstance, { runs, db, apiKeys, hi
   })
   server.get<{ Params: { id: string } }>('/runs/:id', request => runs.getRun(agentId(request), request.params.id))
   server.get<{ Params: { id: string }; Querystring: { after?: number; limit?: number } }>('/sessions/:id/events', {
-    schema: { querystring: { type: 'object', properties: { after: { type: 'integer', minimum: -1 }, limit: { type: 'integer', minimum: 1, maximum: 1000 } } } },
+    schema: { querystring: { type: 'object', properties: { after: { type: 'integer', minimum: -1, maximum: 2147483647 }, limit: { type: 'integer', minimum: 1, maximum: 1000 } } } },
   }, async request => {
     const rows = await history.events(agentId(request), request.params.id, request.query.after ?? -1, request.query.limit)
     return { events: rows.map(row => JSON.parse(row.event)), nextAfter: rows.at(-1)?.seq ?? request.query.after ?? -1 }

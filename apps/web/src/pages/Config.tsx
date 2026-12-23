@@ -40,7 +40,7 @@ export function Config({ agent }: { agent: Agent }) {
           {name === 'API Keys' && <span className="muted">用于 /v1 接口鉴权</span>}
         </h2>
         {canEdit && <button className={'btn btn-sm ' + (open.kind === 'key' ? 'btn-primary' : 'btn-secondary')}
-          disabled={open.kind === 'database' && !databases.data} onClick={() => setModal(open)}>
+          disabled={(open.kind === 'database' && !databases.data) || (open.kind === 'credential' && !credentials.isSuccess)} onClick={() => setModal(open)}>
           <Plus />{action}
         </button>}
       </div>
@@ -84,7 +84,10 @@ export function Config({ agent }: { agent: Agent }) {
     {modal?.kind === 'database' && databases.data && <BindingEditor usage="business" path={root + '/databases'} current={modal.item} slots={databases.data} close={close} />}
     {modal?.kind === 'credential' && <Editor title={modal.ref ? '更新凭据' : '新增凭据'} onClose={close} save={async form => {
       const ref = field(form, 'ref')
-      if (!modal.ref && credentials.data?.some(c => c.ref === ref)) throw new Error('凭据已存在，请使用更新按钮。')
+      if (!modal.ref) {
+        if (!credentials.isSuccess) throw new Error('无法核对凭据名称，请刷新后重试。')
+        if (credentials.data.some(c => c.ref === ref)) throw new Error('凭据已存在，请使用更新按钮。')
+      }
       await platform(root + '/credentials/' + ref, 'PUT', { value: form.get('value') })
       await refresh()
     }}>

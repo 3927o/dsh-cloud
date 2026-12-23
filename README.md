@@ -509,7 +509,7 @@ curl -N http://127.0.0.1:3000/v1/runs/<RUN_ID>/events \
 | `GET` | `/v1/runs/:id` | 查询 Run 状态、本次显式选择的 `model`（未指定为 `null`）、时间戳与最新事件序号 `lastEventSeq`。 |
 | `GET` | `/v1/runs/:id/events` | 订阅 Run 实时与历史事件流（SSE），支持 `Last-Event-ID` 或 `?after=<seq>` 续传。 |
 | `POST` | `/v1/runs/:id/cancel` | 取消排队中或执行中的 Run，返回 `{"runId","status"}`。 |
-| `GET` | `/v1/sessions/:id/events` | 查询 DSH 原生会话历史；`after` 默认 `-1`，`limit` 默认 `200`（最大 `1000`）。 |
+| `GET` | `/v1/sessions/:id/events` | 查询 DSH 原生会话历史；`after` 为 `-1` 至 `2147483647` 的整数，默认 `-1`，越界返回 HTTP 400，`limit` 默认 `200`（最大 `1000`）。 |
 | `GET` | `/health` | 无需鉴权的进程健康检查。 |
 
 #### 3. 关键行为与协议约定

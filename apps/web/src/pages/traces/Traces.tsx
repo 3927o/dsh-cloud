@@ -77,7 +77,7 @@ export default function Traces({ agent }: { agent: Agent }) {
       </div>
     </PageHeader>
     <div className="trace-workspace">
-      <aside className="panel trace-sessions" aria-label="会话列表" data-open={showList || !session || !!list.error}>
+      <aside className="panel trace-sessions" aria-label="会话列表" data-open={showList || !session}>
         <div className="trace-filters">
           <h2 className="panel-title">会话</h2>
           <label className="input-wrap">

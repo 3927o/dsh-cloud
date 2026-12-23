@@ -21,7 +21,7 @@ export const mysql = serverDriver('mysql', (server, { readonly, probe }) => ({
     const runner = source.createQueryRunner()
     try {
       await runner.query('SET TRANSACTION READ ONLY')
-      return await runner.manager.transaction(operation)
+      return await runner.manager.transaction('REPEATABLE READ', operation)
     } finally { await runner.release() }
   },
 }))

@@ -72,7 +72,8 @@ export class DatabasePool {
     this.closed = true
     const pending = Array.from(this.entries.values(), entry => {
       clearTimeout(entry.timer)
-      return entry.client.then(client => client.close())
+      // acquire reports initialization failures. Only successfully opened clients need closing.
+      return entry.client.then(client => client.close(), () => undefined)
     })
     this.entries.clear()
     await Promise.all(pending)
