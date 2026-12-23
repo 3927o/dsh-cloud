@@ -1,4 +1,3 @@
-import type { WebSocket } from 'ws'
 import type { CredentialAccess, CredentialRequest, MutateRecord, RuntimeMessage, WorkerMessage } from '@dsh-cloud/contracts/runtime'
 
 interface Pending {
@@ -7,34 +6,26 @@ interface Pending {
   mutate?: MutateRecord
 }
 
-export class WorkerChannel {
-  private readonly socket: WebSocket
+export type CredentialReply = Extract<WorkerMessage, { id: number }>
+export type CredentialCall = Extract<RuntimeMessage, { id: number }>
+
+export class CredentialChannel {
+  private readonly send: (message: CredentialCall) => void
   private readonly pending = new Map<number, Pending>()
   private sequence = 0
+  constructor(send: (message: CredentialCall) => void) { this.send = send }
 
-  constructor(socket: WebSocket, dispatch: (message: Extract<WorkerMessage, { type: 'run.start' | 'run.cancel' }>) => void) {
-    this.socket = socket
-    socket.on('message', data => {
-      const message: WorkerMessage = JSON.parse(data.toString())
-      if (message.type === 'run.start' || message.type === 'run.cancel') return dispatch(message)
-      const pending = this.pending.get(message.id)!
-      if (message.type === 'credentials.mutate') {
-        void this.mutate(message, pending)
-      } else {
-        this.pending.delete(message.id)
-        if (message.error) pending.reject(new Error(message.error))
-        else pending.resolve(message.value)
-      }
-    })
-    socket.once('close', () => {
-      for (const pending of this.pending.values()) pending.reject(new Error('Worker disconnected'))
-      this.pending.clear()
-    })
+  receive(message: CredentialReply) {
+    const pending = this.pending.get(message.id)!
+    if (message.type === 'credentials.mutate') return void this.mutate(message, pending)
+    this.pending.delete(message.id)
+    if (message.error) pending.reject(new Error(message.error))
+    else pending.resolve(message.value)
   }
 
-  send(message: RuntimeMessage) {
-    if (this.socket.readyState !== this.socket.OPEN) throw new Error('Worker disconnected')
-    this.socket.send(JSON.stringify(message))
+  close() {
+    for (const pending of this.pending.values()) pending.reject(new Error('Worker disconnected'))
+    this.pending.clear()
   }
 
   private async mutate({ id, current }: Extract<WorkerMessage, { type: 'credentials.mutate' }>, pending: Pending) {
@@ -43,7 +34,7 @@ export class WorkerChannel {
       this.send({ type: 'credentials.changed', id, record })
     } catch (error) {
       pending.reject(error)
-      if (this.socket.readyState === this.socket.OPEN) this.send({ type: 'credentials.changed', id, aborted: true })
+      if (this.pending.has(id)) this.send({ type: 'credentials.changed', id, aborted: true })
     }
   }
 

@@ -7,7 +7,7 @@
 | 步骤 | 范围 | 状态 |
 |---|---|---|
 | 1 | CLI 独立分发、`init`、Profile 模板和项目本地目录 | 待评审 |
-| 2 | 共享 Runtime、本地宿主与开发配置 | 未实施 |
+| 2 | 共享 Runtime、本地宿主与开发配置 | 待评审 |
 | 3 | Web 工作台与代码重载 | 未实施 |
 | 4 | 重跑上一轮 | 未实施 |
 | 5 | `deploy` 与完整流程 | 未实施 |
@@ -20,6 +20,11 @@
 - 方案把静态检查列为验收条件。`init` 安装完成后直接调用平台的 `inspectProfile`，让开发者创建项目时就能发现依赖或 YAML 问题。安装时禁用依赖脚本和 pnpmfile，允许生成首份锁文件。安装失败保留项目并提示原地重试，避免清理用户文件。
 - 按方案在 `.dsh-cloud/` 内先写入内容为 `*` 的 `.gitignore`，其他本地数据按需生成。新项目根目录的 `.gitignore` 只忽略 `node_modules/`，方便直接提交其余文件。已有 Profile 无需执行 `init`，本地目录的创建独立于模板写入与安装。
 
+2026-12-23，步骤 2。
+
+- 将通用启动、执行、宿主审计、模型和凭据通道提取至 `@dsh-cloud/runtime`。审计按 DSH 会话服务的实例标识核对各插件作用域。云端继续隔离会话库与业务库，本地子进程只挂载原生 JSONL，移除未使用的静态本地数据库插件。
+- CLI 随包解开同一份底座作为本地宿主安装入口，确保插件和宿主共用 DSH 类型与 Run Context。CLI 主进程负责凭据读写，复用模型地址和密钥校验、数据库连接测试与 `SecretBox`。首次保存时将随机密钥交给系统凭据存储，项目文件只保存随机索引和密文，同机移动无需重新绑定。
+
 ## 3. 验证记录
 
 2026-12-23，步骤 1。使用 Node.js 24.18.0、pnpm 10.13.1、本机依赖缓存和仓库外临时目录。
@@ -31,5 +36,7 @@
 | `git check-ignore -v`、`git ls-files --others --exclude-standard`，按 Git 可见清单复制后执行 `pnpm install --offline --frozen-lockfile --ignore-scripts --ignore-pnpmfile` | Git 忽略全部本地数据和依赖目录，保留底座包与锁文件。干净副本冻结安装成功。对已有平台介绍 Profile 的临时副本重复准备本地目录，原配置、根忽略规则和本地记录均保留 |
 | 按[手册](../../README.md#7-打包-profile)打包并解压，冻结安装。一次性 Node 命令调用 `auditProfile`、`runtimeDriver().preflight` 和 `ctx.tools.execute` | 归档不含本地数据与依赖目录。新旧 Profile 四项静态检查、隔离预检均通过，无警告或错误。示例工具 `count_characters` 对含两个汉字、空格、单个表情和换行的输入返回 5 |
 | `node --test scripts/*.test.ts`、`npm run smoke`、`npm run smoke -- <新项目副本>` | 10 项既有测试全部通过，无跳过。使用临时 PostgreSQL 和本地回显模型，原示例和新项目均通过两轮对话、Runtime 重启续聊、会话隔离和 SSE 续传等检查 |
+
+步骤 2（2026-12-23）。`npm run check`、`node --test scripts/*.test.ts`（10 项无跳过）、`npm run smoke` 和 `npm run cli:pack` 通过。一次性 Node 联调用临时 PostgreSQL、本地模型桩和隔离的钥匙串替身，验证仓库外安装的 Runtime、两个项目同名资源隔离、地址换密钥校验、数据库探测、换库后已获取连接仍读原库、新操作读新库、凭据替换即时生效。切换默认模型后已有会话保持原选择，显式改选后同机移动项目，第四轮续聊可读全部历史。
 
 ## 4. 评审记录

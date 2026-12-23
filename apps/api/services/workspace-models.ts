@@ -1,21 +1,11 @@
-import { normalizeApiKey, type GrantRecord } from '@deepseek-ai/dsh-credentials'
-import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
-import type { AgentModels, ModelProvider, ModelSelection, ProviderUpdate } from '@dsh-cloud/contracts'
+import type { GrantRecord } from '@deepseek-ai/dsh-credentials'
+import { configureProvider, validateProvider } from '@dsh-cloud/platform/settings'
+export { modelCatalog } from '@dsh-cloud/platform/settings'
+import type { AgentModels, ModelSelection, ProviderUpdate } from '@dsh-cloud/contracts'
 import type { EntityManager } from '@dsh-cloud/database-client'
 import { agentNames, duplicate, GrantEntity, lockAgent, ProviderEntity, requireAgent, type CredentialRepository,
   type GrantRow, type PlatformDatabase } from '@dsh-cloud/platform-database'
 import { DEFAULT_MODEL, defaultSelection, modelRecord, PlatformError, providerConfig, providerKey, type ProviderCredential } from '@dsh-cloud/platform'
-
-export function modelCatalog(): ModelProvider[] {
-  return (['deepseek', 'openai', 'anthropic'] as const).map(id => {
-    const models = getBuiltinModels(id)
-    return {
-      id, name: { deepseek: 'DeepSeek', openai: 'OpenAI', anthropic: 'Anthropic' }[id],
-      protocol: models[0]!.api as ModelProvider['protocol'], baseURL: models[0]!.baseUrl,
-      models: models.map(({ id, name, contextWindow, maxTokens, input }) => ({ id, name, contextWindow, maxTokens, input })),
-    }
-  })
-}
 
 export function listModels(credentials: CredentialRepository, agentId: string): Promise<AgentModels> {
   return credentials.db.read(async m => {
@@ -32,19 +22,6 @@ export function listModels(credentials: CredentialRepository, agentId: string): 
   })
 }
 
-function validateProvider(input: ProviderUpdate) {
-  const url = URL.parse(input.baseURL)
-  if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password || /[?#\s]/.test(input.baseURL)) {
-    throw new PlatformError(400, '请填写 HTTP(S) 服务根地址，不能包含凭据、空白、查询参数或片段。')
-  }
-  if (new Set(input.models.map(model => model.id)).size !== input.models.length) {
-    throw new PlatformError(400, '同一连接下的模型 ID 不能重复。')
-  }
-  for (const { contextWindow, maxTokens } of input.models) {
-    if (contextWindow && maxTokens && maxTokens > contextWindow) throw new PlatformError(400, '输出上限不能超过上下文窗口。')
-  }
-}
-
 type Library = Pick<PlatformDatabase, 'credentials' | 'secrets'>
 
 export function listProviders({ credentials, secrets }: Library, workspaceId: string) {
@@ -55,16 +32,6 @@ export function listProviders({ credentials, secrets }: Library, workspaceId: st
       return { id, name, protocol, baseURL, models, hasApiKey: true }
     })
   })
-}
-
-function configure(id: string, input: ProviderUpdate, current?: ProviderCredential): ProviderCredential {
-  const { name, baseURL, protocol, models, previousBaseURL } = input
-  if (current && current.baseURL !== baseURL && previousBaseURL !== current.baseURL) {
-    throw new PlatformError(409, '请核对原地址并确认更换。历史消息和工具结果可能发往新地址。')
-  }
-  const key = normalizeApiKey(input.apiKey ?? (current?.baseURL === baseURL ? current.apiKey : ''))
-  if (!key.ok) throw new PlatformError(400, '请填写有效的服务密钥。新增连接或更换地址时必须填写。')
-  return { id, name, baseURL, protocol, models, apiKey: key.value }
 }
 
 function syncProvider(m: EntityManager, credentials: CredentialRepository, provider: ProviderCredential, grant: GrantRow) {
@@ -82,7 +49,7 @@ export function setProvider({ credentials, secrets }: Library, workspaceId: stri
     const row = await providers.findOne({ where, lock: { mode: 'pessimistic_write' } })
     if (!row) {
       if (!input) throw new PlatformError(404, '模型连接不存在。')
-      const ciphertext = secrets.encrypt(configure(id, input))
+      const ciphertext = secrets.encrypt(configureProvider(id, input))
       try { await providers.insert({ ...where, ciphertext }) }
       catch (error) { duplicate(error, '连接 ID 已存在，请刷新后重试。') }
       return
@@ -98,7 +65,7 @@ export function setProvider({ credentials, secrets }: Library, workspaceId: stri
       await providers.delete(where)
       return
     }
-    const provider = configure(id, input, secrets.decrypt(row.ciphertext))
+    const provider = configureProvider(id, input, secrets.decrypt(row.ciphertext))
     await providers.update(where, { ciphertext: secrets.encrypt(provider) })
     for (const grant of grants) await syncProvider(m, credentials, provider, grant)
   })

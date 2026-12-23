@@ -1,29 +1,9 @@
 import { lockAgent, RunRepository } from '@dsh-cloud/platform-database'
-import { platformDrivers } from '@dsh-cloud/database/drivers'
+export { validateConfig, probeDatabase } from '@dsh-cloud/platform/settings'
 import { prepareSessionDatabase } from '@dsh-cloud/database/session'
 import { SchemaConflictError } from '@dsh-cloud/database/schema'
 import type { DatabaseConfig, EntityManager } from '@dsh-cloud/database-client'
 import { PlatformError } from '@dsh-cloud/platform'
-
-export function validateConfig(config: DatabaseConfig) {
-  const url = URL.parse(config.url)
-  const protocols = config.type === 'postgres' ? ['postgres:', 'postgresql:'] : ['mysql:']
-  if (!url?.hostname || !protocols.includes(url.protocol) || url.pathname.length < 2 || url.hash) {
-    throw new PlatformError(400, '请检查数据库引擎、连接地址和数据库名。')
-  }
-}
-
-export async function probeDatabase(config: DatabaseConfig, readonly = false) {
-  validateConfig(config)
-  const start = Date.now()
-  try {
-    const db = await platformDrivers.open(config, { readonly, probe: true })
-    try { await db.query('SELECT 1') } finally { await db.close() }
-    return { ok: true, latencyMs: Date.now() - start, type: config.type, readonly }
-  } catch {
-    return { ok: false, latencyMs: Date.now() - start, type: config.type, readonly, error: '连接失败，请检查地址、凭据和访问权限' }
-  }
-}
 
 export async function requireIdle(m: EntityManager, agentIds: string[]) {
   if (await new RunRepository(m).hasActiveForAgents(agentIds)) {

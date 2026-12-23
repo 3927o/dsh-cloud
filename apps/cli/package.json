@@ -3,9 +3,20 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "bin": { "dsc": "bin/dsc.js" },
-  "files": ["bin", "dist", "template/cordis.patch.yml", "template/pnpm-workspace.yaml", "template/plugins/*.ts", "template/vendor/dsh-cloud-profile-base.tgz"],
-  "engines": { "node": ">=24" },
+  "bin": {
+    "dsc": "bin/dsc.js"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "template/cordis.patch.yml",
+    "template/pnpm-workspace.yaml",
+    "template/plugins/*.ts",
+    "template/vendor/dsh-cloud-profile-base.tgz"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "build": "node build.ts",
     "prepack": "npm run build"
@@ -14,6 +25,40 @@
     "@dsh-cloud/platform": "*",
     "@dsh-cloud/profile-base": "0.2.3-alpha.3-1",
     "rolldown": "1.4.0",
-    "yaml": "^2.9.1"
+    "yaml": "^2.9.1",
+    "@dsh-cloud/contracts": "*",
+    "@dsh-cloud/database": "*",
+    "@dsh-cloud/database-client": "*",
+    "@dsh-cloud/runtime": "*"
+  },
+  "dependencies": {
+    "@deepseek-ai/cordis": "4.2.0-alpha.2",
+    "@deepseek-ai/cordis-plugin-timer": "1.3.0-alpha.2",
+    "@deepseek-ai/cordis-plugin-loader": "1.2.0-alpha.2",
+    "@deepseek-ai/cordis-plugin-include": "1.2.0-alpha.2",
+    "@deepseek-ai/cordis-plugin-group": "1.2.0-alpha.2",
+    "@deepseek-ai/dsh-app-boot": "0.2.3-alpha.3",
+    "@deepseek-ai/dsh-agent": "0.2.3-alpha.3",
+    "@deepseek-ai/dsh-agent-loop": "0.2.3-alpha.3",
+    "@deepseek-ai/dsh-llm": "0.2.3-alpha.3",
+    "@deepseek-ai/dsh-llm-retry": "0.2.3-alpha.3",
+    "@deepseek-ai/dsh-session": "0.2.3-alpha.3",
+    "@deepseek-ai/dsh-session-projection": "0.2.3-alpha.3",
+    "@deepseek-ai/dsh-system-prompt": "0.2.3-alpha.3",
+    "@deepseek-ai/dsh-tools": "0.2.3-alpha.3",
+    "@deepseek-ai/dsh-tool-registry-native": "0.2.3-alpha.3",
+    "@deepseek-ai/dsh-session-checkpoint-policy": "0.2.3-alpha.3",
+    "@deepseek-ai/dsh-credentials": "0.2.3-alpha.3",
+    "@deepseek-ai/dsh-session-persistence": "0.2.3-alpha.3",
+    "@deepseek-ai/dsh-llm-pi-ai": "0.2.3-alpha.3",
+    "@earendil-works/pi-ai": "1.3.0",
+    "pg": "8.23.1",
+    "mysql2": "3.26.1",
+    "typeorm": "1.1.2",
+    "reflect-metadata": "0.2.2",
+    "zod": "4.6.6",
+    "tar": "8.1.7",
+    "@deepseek-ai/dsh-session-persistence-jsonl": "0.2.3-alpha.3",
+    "@napi-rs/keyring": "1.2.0"
   }
 }
