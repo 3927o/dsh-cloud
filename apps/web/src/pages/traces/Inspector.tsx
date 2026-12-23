@@ -25,7 +25,7 @@ function RunInfo({ run }: { run: TraceRun }) {
     <Meta label="requestId"><span className="mono">{run.requestId ?? '—'}</span></Meta>
     <Meta label="输入"><div className="trace-prose">{run.input}</div></Meta>
     <Json title="context" value={run.context} />
-    <details className="trace-fold"><summary>平台 Run 原始记录</summary><Json title="Run" value={run} /></details>
+    <details className="trace-fold"><summary>Run 原始记录</summary><Json title="Run" value={run} /></details>
   </div>
 }
 

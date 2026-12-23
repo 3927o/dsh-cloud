@@ -76,7 +76,7 @@ flowchart LR
 
 - `apps/api` 提供 HTTP 和 SSE 接口。`services` 负责 Agent、版本、凭据、数据库绑定、运行及控制台业务。
 - `apps/web` 提供 React + TypeScript 控制台，用于管理 Agent、版本和配置，以及使用登录态运行 Playground。
-- `apps/cli` 提供 `dsc init`、Profile 模板与独立安装包的构建入口。
+- `apps/cli` 提供 `dsc init`、`dsc dev`、Profile 模板与独立安装包的构建入口。
 - `apps/agent-worker` 负责版本编排、队列消费、WebSocket 通道、凭据鉴权和 Run 状态机。
 - `apps/agent-runtime` 负责 Profile 预检和运行，包含 Cordis、DSH、会话持久化、模型及数据库插件。
 - `packages/runtime-driver` 统一实现安装、预检和正式实例的启动及清理，处理产物复制和回连地址。
@@ -199,13 +199,20 @@ npm run start:worker
 npm install --global ./dsh-cloud-cli-0.0.0.tgz
 dsc init my-agent
 cd my-agent
+dsc dev
 ```
 
 `dsc init <目录>` 接受新目录或空目录，遇到已有文件会指出冲突并停止。它会安装依赖、生成锁文件并运行平台的静态检查。安装失败时保留已生成的文件，按终端提示在项目目录重试 pnpm 命令即可。
 
 在 `cordis.patch.yml` 修改系统提示词，在 `plugins/count-characters.ts` 修改示例工具。`count_characters` 按 Unicode 码点统计文本长度，无需外部服务。请把 `vendor/` 中的底座压缩包、`pnpm-workspace.yaml` 和 `pnpm-lock.yaml` 一起提交。Git 默认忽略 `node_modules/` 和 `.dsh-cloud/` 中的全部本地数据。
 
-当前 CLI 仅提供 `init`。已有 Profile 无需重新初始化，可以直接按下文[打包上传](#7-打包-profile)。手动创建项目时可参考[平台介绍 Agent](examples/platform-guide/) 和以下文件说明。
+已有 Profile 可以在根目录直接执行 `dsc dev`。缺少底座依赖时会按锁文件安装。命令仅监听本机回环地址，打印工作台地址并尝试打开浏览器，按 Ctrl+C 退出。插件拥有当前用户的文件和网络权限，只运行可信项目。
+
+- 在「工具」选择示例工具并输入文本，可直接执行。独立试跑会真实调用工具，不带对话 Agent 或本轮 `context`，结果不写入会话。
+- 在「开发配置」添加模型连接并选择默认模型。本轮显式选择优先，其次沿用会话选择。业务库和凭据按插件使用的名称配置。系统凭据存储保管本机加密密钥，项目的 `.dsh-cloud/credentials` 仅保存密文与密钥索引。调试历史可能包含业务内容，保存在本地 `sessions/` 与 `runs/`，请勿上传。
+- 在左侧发送消息、停止或切换会话，点历史回复查看执行追踪。「提示词」按当次模型请求还原历史。保存源码时会等当前执行结束才重启 Runtime，加载失败时到「插件与日志」查看原因，修复保存即可恢复。
+
+可按下文[打包上传](#7-打包-profile)。手动创建项目时可参考[平台介绍 Agent](examples/platform-guide/) 和以下文件说明。
 
 #### 1. 目录结构
 

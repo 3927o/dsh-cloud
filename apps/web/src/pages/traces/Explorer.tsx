@@ -63,8 +63,8 @@ function NodeList({ nodes, raw, selected, select, header }: {
   </div>
 }
 
-export function Explorer({ trace }: { trace: SessionTrace }) {
-  const [runId, setRunId] = useState('')
+export function Explorer({ trace, initialRunId = '' }: { trace: SessionTrace; initialRunId?: string }) {
+  const [runId, setRunId] = useState(initialRunId)
   const [raw, setRaw] = useState(false)
   const [core, setCore] = useState(false)
   const [choice, setChoice] = useState<string>()

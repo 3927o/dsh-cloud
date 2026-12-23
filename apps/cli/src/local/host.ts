@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+import type { Inventory, ToolReply } from './protocol.ts'
 import { fork, type ChildProcess } from 'node:child_process'
 import { addAbortListener, once } from 'node:events'
 import { join } from 'node:path'
@@ -11,6 +13,9 @@ import type { FromHost, FromRuntime } from './runtime.ts'
 type Execution = PromiseWithResolvers<'completed' | 'cancelled'> & { event: (event: AgentRuntimeEvent) => void }
 
 export class LocalRuntime {
+  readonly id = randomUUID()
+  inventory: Inventory = { plugins: [], tools: [] }
+  private tools = new Map<string, PromiseWithResolvers<ToolReply>>()
   private child: ChildProcess
   private startup = Promise.withResolvers<void>()
   readonly ready = this.startup.promise
@@ -27,7 +32,10 @@ export class LocalRuntime {
       cwd: dir, env, execArgv: [], silent: true, detached: true,
     })
     for (const stream of [child.stdout!, child.stderr!]) stream.setEncoding('utf8').on('data', log)
-    child.on('message', (message: FromRuntime) => this.receive(message))
+    child.on('message', (message: FromRuntime) => {
+      try { this.receive(message) }
+      catch (error) { this.fail(error as Error, crashed); child.kill('SIGKILL') }
+    })
     child.on('error', error => this.fail(error, crashed))
     child.once('exit', (code, signal) => this.fail(new Error('Runtime 已退出（' + (signal ?? code) + '）'), crashed))
   }
@@ -36,7 +44,7 @@ export class LocalRuntime {
     if (!this.stopped) crashed(error.message)
     this.stopped = true
     this.startup.reject(error)
-    for (const request of [...this.runs.values(), ...this.changes.values()]) request.reject(error)
+    for (const request of [...this.tools.values(), ...this.runs.values(), ...this.changes.values()]) request.reject(error)
   }
 
   private send(message: FromHost) {
@@ -52,7 +60,17 @@ export class LocalRuntime {
     try { return await task.promise } finally { this.runs.delete(run.id) }
   }
 
+  async tool(name: string, args: Record<string, unknown>) {
+    const request = randomUUID()
+    const task = Promise.withResolvers<ToolReply>()
+    this.tools.set(request, task)
+    this.send({ type: 'tool', request, name, args })
+    try { return await task.promise } finally { this.tools.delete(request) }
+  }
+
   private receive(raw: FromRuntime) {
+    if (raw.type === 'inventory') { this.inventory = raw.inventory; return }
+    if (raw.type === 'tool.result') return this.tools.get(raw.request)?.resolve(raw.reply)
     if (raw.type === 'boot.error') return this.startup.reject(new Error(raw.error))
     const message = runtimeMessage.parse(raw)
     switch (message.type) {

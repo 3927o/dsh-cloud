@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "check": "tsc -p tsconfig.json",
-    "build": "npm run check && vite build"
+    "build": "npm run check && vite build",
+    "build:workbench": "vite build workbench --config workbench/vite.config.ts"
   },
   "dependencies": {
     "@deepseek-ai/dsh-compaction-image-offload": "0.2.3-alpha.3",

@@ -38,13 +38,13 @@ export async function initProfile(dir: string) {
     await cp(join(template, entry), join(dir, entry), { recursive: true, force: false, errorOnExist: true })
   }
 
-  installDependencies(dir)
+  installDependencies(dir, false)
   await inspectProfile(dir)
 }
 
-function installDependencies(dir: string) {
+export function installDependencies(dir: string, frozen: boolean) {
   const windows = process.platform === 'win32'
-  const args = ['install', '--no-frozen-lockfile', '--ignore-scripts', '--ignore-pnpmfile']
+  const args = ['install', frozen ? '--frozen-lockfile' : '--no-frozen-lockfile', '--ignore-scripts', '--ignore-pnpmfile']
   const result = spawnSync(windows ? 'pnpm.cmd' : 'pnpm', args, {
     cwd: dir, shell: windows, windowsHide: true, stdio: 'inherit',
   })

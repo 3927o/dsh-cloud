@@ -8,7 +8,7 @@ export const DSH_VERSION = base.dependencies['@deepseek-ai/dsh-agent']
 const sharedVersions: Record<string, string> = base.dependencies
 const forbidden = /^(pg|postgres|mysql|mysql2|better-sqlite3|sqlite3|mariadb|oracledb|tedious|@libsql\/client)$|^@deepseek-ai\/dsh-(session-persistence-.+|credentials-local|database.*)$/
 
-async function readProfile(dir: string) {
+export async function readProfile(dir: string) {
   const manifest = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'))
   if (manifest.dependencies?.['@dsh-cloud/profile-base'] !== BASE_VERSION
     || !manifest.dsh?.profile?.bundles?.includes('@dsh-cloud/profile-base')) throw new Error(`Profile must use @dsh-cloud/profile-base ${BASE_VERSION}`)
