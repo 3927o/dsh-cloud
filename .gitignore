@@ -6,3 +6,4 @@ packages/profile-base/lib/
 artifacts/
 examples/*/vendor/
 profiles/*/vendor/
+.DS_Store
