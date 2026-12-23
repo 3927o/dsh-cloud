@@ -1,6 +1,6 @@
 import type {} from '@deepseek-ai/dsh-agent/types'
 import type { ToolSchema } from '@deepseek-ai/dsh-llm'
-import type { ModelProvider, ModelSelection, SessionTrace } from '@dsh-cloud/contracts'
+import type { ModelProvider, ModelSelection, SessionTrace, TraceRun } from '@dsh-cloud/contracts'
 
 export interface Inventory {
   plugins: { id: string; name: string; disabled: boolean; dependencies: string[] }[]
@@ -19,7 +19,12 @@ export interface LocalState extends Inventory {
   }
   sessions: { id: string; input: string; updatedAt: number; running: boolean }[]
 }
+export interface LocalRun extends TraceRun {
+  boundary: number
+  source?: { sessionId: string; runId: string }
+}
 export interface LocalTrace extends SessionTrace {
+  runs: LocalRun[]
   streaming?: string
 }
 export interface ToolReply { duration: number; result?: unknown; error?: string }

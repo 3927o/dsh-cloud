@@ -14,6 +14,7 @@ import { change, LocalSettings, selection } from './settings.ts'
 import type { LocalState } from './protocol.ts'
 
 const run = z.object({ sessionId: z.uuid(), input: z.string().trim().min(1), context: z.unknown().optional(), model: selection.optional() })
+const rerun = z.object({ sessionId: z.uuid(), runId: z.uuid(), model: selection.optional() })
 const tool = z.object({ name: z.string().min(1), args: z.record(z.string(), z.unknown()) })
 
 function openBrowser(url: string) {
@@ -73,6 +74,10 @@ export async function dev(dir: string) {
   })
   app.get('/api/session/:id', request => history.trace(z.object({ id: z.uuid() }).parse(request.params).id))
   app.post('/api/run', request => manager.use(host => history.run(host, run.parse(request.body), notify)))
+  app.post('/api/rerun', async (request, reply) => {
+    const input = rerun.parse(request.body)
+    await manager.use(host => history.rerun(host, input, notify, sessionId => reply.send({ sessionId })))
+  })
   app.post('/api/cancel', request => {
     history.cancel(z.object({ sessionId: z.uuid() }).parse(request.body).sessionId)
     return { ok: true }
