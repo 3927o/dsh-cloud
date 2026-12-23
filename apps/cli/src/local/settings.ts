@@ -9,7 +9,7 @@ import { databaseCredential, databaseKey, databaseRecord, databaseSlot, DEFAULT_
   isDatabaseCredential, isManagedCredential, isModelRef, isProviderKey, modelRecord, PlatformError, providerConfig,
   providerKey, resolveModelRef, SecretBox } from '@dsh-cloud/platform'
 import { configureProvider, probeDatabase, validateConfig, validateProvider } from '@dsh-cloud/platform/settings'
-import { saveFile } from './files.ts'
+import { saveFile } from '../files.ts'
 
 const id = z.string().regex(new RegExp(providerPattern))
 const model = z.string().max(256).regex(/^\S+$/)

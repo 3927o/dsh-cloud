@@ -14,6 +14,7 @@
 
 仅更新前端时执行 `npm run build:web`，它会检查 TypeScript 并生成 `apps/web/dist/`。API 直接托管该目录。独立部署时把目录内容挂到 `/console/`，将同源的 `/platform/` 请求反代到 API。
 
+- `workbench/` 是随 CLI 分发的独立入口。仓库根目录运行 `npm run build:cli` 会把它打包到 `apps/cli/dist/workbench/`。它与控制台共用模型表单、对话消息和追踪组件，仅访问本地 CLI 服务。用法见[开发手册](../../README.md#b-开发一个-agent-profile无需平台源码)。
 - `src/main.tsx` 管理登录、工作空间和 React Router 路由，`src/pages/` 按功能划分页面，`src/ui.tsx` 提供共用控件。
 - `src/api.ts` 封装请求、TanStack Query 查询和 SSE 解析。`src/useConversation.ts` 管理会话、消息及事件流。同一 Agent 下切换页面保留对话，切换 Agent、切换空间、退出或重载页面会清空本地对话视图。
 - `tokens.css` 定义颜色、字体和间距，`styles.css` 管理共用控件，`src/console.css` 管理导航与工作区布局，各页样式位于 `src/pages/`。字体使用系统字体，图标和插图随前端构建发布。

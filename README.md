@@ -76,9 +76,10 @@ flowchart LR
 
 - `apps/api` 提供 HTTP 和 SSE 接口。`services` 负责 Agent、版本、凭据、数据库绑定、运行及控制台业务。
 - `apps/web` 提供 React + TypeScript 控制台，用于管理 Agent、版本和配置，以及使用登录态运行 Playground。
-- `apps/cli` 提供 `dsc init`、`dsc dev`、Profile 模板与独立安装包的构建入口。
+- `apps/cli` 提供 `dsc init`、`dsc dev`、`dsc deploy`、Profile 模板与独立安装包的构建入口。
 - `apps/agent-worker` 负责版本编排、队列消费、WebSocket 通道、凭据鉴权和 Run 状态机。
-- `apps/agent-runtime` 负责 Profile 预检和运行，包含 Cordis、DSH、会话持久化、模型及数据库插件。
+- `apps/agent-runtime` 负责云端 Profile 预检和运行，挂载 Agent 的会话库。
+- `packages/runtime` 提供云端和本地共用的 Profile 加载、宿主审计、凭据通道、模型装配、业务库与执行逻辑。本地宿主由 CLI 启动，使用 DSH 原生 JSONL 存储。
 - `packages/runtime-driver` 统一实现安装、预检和正式实例的启动及清理，处理产物复制和回连地址。
 - `packages/profile-base`：可发布基础 bundle、共同启动函数 `bootProfile`、Run Context 与业务库接口类型。
 - `packages/platform` 提供加解密、数据库与模型凭据格式和键名规则、Profile 静态检查等共享能力。
@@ -193,13 +194,15 @@ npm run start:worker
 
 ### B. 开发一个 Agent Profile（无需平台源码）
 
-安装 Node.js 24+ 和 pnpm（已验证 10.13.1），从平台方取得 CLI 压缩包。在压缩包所在目录执行以下命令，无需平台账号或源码。
+安装 Node.js 24+ 和 pnpm（已验证 10.13.1），从平台方取得 CLI 压缩包。在压缩包所在目录执行以下命令。创建和本地调试无需平台账号或源码，只有部署时需要登录。
 
 ```sh
 npm install --global ./dsh-cloud-cli-0.0.0.tgz
 dsc init my-agent
 cd my-agent
 dsc dev
+# 完成调试后按 Ctrl+C 退出。部署时需要平台账号。
+dsc deploy
 ```
 
 `dsc init <目录>` 接受新目录或空目录，遇到已有文件会指出冲突并停止。它会安装依赖、生成锁文件并运行平台的静态检查。安装失败时保留已生成的文件，按终端提示在项目目录重试 pnpm 命令即可。
@@ -209,11 +212,11 @@ dsc dev
 已有 Profile 可以在根目录直接执行 `dsc dev`。缺少底座依赖时会按锁文件安装。命令仅监听本机回环地址，打印工作台地址并尝试打开浏览器，按 Ctrl+C 退出。插件拥有当前用户的文件和网络权限，只运行可信项目。
 
 - 在「工具」选择示例工具并输入文本，可直接执行。独立试跑会真实调用工具，不带对话 Agent 或本轮 `context`，结果不写入会话。
-- 在「开发配置」添加模型连接并选择默认模型。本轮显式选择优先，其次沿用会话选择。业务库和凭据按插件使用的名称配置。系统凭据存储保管本机加密密钥，项目的 `.dsh-cloud/credentials` 仅保存密文与密钥索引。调试历史可能包含业务内容，保存在本地 `sessions/` 与 `runs/`，请勿上传。
+- 在「开发配置」添加模型连接并选择默认模型。本轮显式选择优先，其次沿用会话选择。业务库和凭据按插件使用的名称配置。系统凭据存储保管本机加密密钥，项目的 `.dsh-cloud/credentials` 仅保存密文与密钥索引。调试历史可能包含业务内容，保存在 `.dsh-cloud/sessions/` 与 `.dsh-cloud/runs/`，请勿上传。
 - 在左侧发送消息、停止或切换会话，点历史回复查看执行追踪。「提示词」按当次模型请求还原历史。保存源码时会等当前执行结束才重启 Runtime，加载失败时到「插件与日志」查看原因，修复保存即可恢复。
 - 最新一轮结束、失败或停止后，可点「重新执行」。工作台从该轮开始前的历史创建新会话，复用原输入、`context` 和显式选模，也可以先在顶部改选模型。重跑使用当前代码和资源，**写库、发送消息等操作可能再次发生**。点击来源可回到原会话对照。
 
-可按下文[打包上传](#7-打包-profile)。手动创建项目时可参考[平台介绍 Agent](examples/platform-guide/) 和以下文件说明。
+部署流程见[打包和上传](#7-打包-profile)。手动创建项目时可参考[平台介绍 Agent](examples/platform-guide/) 和以下文件说明。
 
 #### 1. 目录结构
 
@@ -345,31 +348,19 @@ export function apply(ctx: Context): void {
 
 #### 6. 本地启动与调试
 
-本地调试与线上 Runtime 共用 `@dsh-cloud/profile-base` 导出的 `bootProfile(dir, { prepare, patches, installAnchor })`。请将本地模型适配器、持久化、凭据和数据库 provider 放在**独立于 Profile 目录之外的调试宿主**中，不要写入 Profile 的依赖或配置：
+在 Profile 根目录运行 `dsc dev`，无需登录平台、启动 Worker 或准备会话库。CLI 将工作台与 Runtime 分开运行，自动装配模型、持久化、凭据和数据库插件。Profile 只包含提示词、业务插件及其依赖。
 
-```ts
-import { bootProfile, wrapRunInput } from '@dsh-cloud/profile-base'
-
-const ctx = await bootProfile(profileDir, {
-  patches: localHostPatches, // 由调试宿主注入模型、持久化、凭据和数据库插件
-})
-const { agent, dispose } = await ctx.agents.create({
-  sessionId: 'dev-1',
-  agentOptions: { provider: 'shop', model: 'chat-pro' },
-})
-try {
-  agent.followup(wrapRunInput('你好', { userId: 'u1' }))
-  await agent.whenIdle()
-  await ctx.sessions.flush(agent.session)
-} finally {
-  await dispose()
-  await ctx.fiber.dispose()
-}
-```
+`dev` 和 `deploy` 首次使用时都会在项目中创建 `.dsh-cloud/`，并在目录内写入忽略全部内容的 `.gitignore`。同机移动整个项目时请保留该目录。重新从 Git 检出则有独立的配置、会话和部署目标。保存开发配置或登录平台需要可用的系统凭据存储。
 
 #### 7. 打包 Profile
 
-压缩包**根目录必须直接包含 `package.json`**（不能多套一层目录），上限 64 MiB。只打包运行所需文件，排除 `.dsh-cloud/`、`.env`、`node_modules/`、`.git/` 和符号链接。在 Profile 根目录运行以下命令。
+在 Profile 根目录执行 `dsc deploy`。已有项目可以直接部署，无需先运行 `init` 或 `dev`。
+
+1. 输入站点根地址，例如本机隔离环境的 `http://127.0.0.1:3000`。登录后选择工作空间和已有 Agent，或输入名称立即创建 Agent。取消后续上传会保留已创建的 Agent。仅成员和所有者可部署。站点登录态保存在系统凭据存储，过期时命令会提示重新登录。项目内的 `.dsh-cloud/deploy.json` 只记录站点、工作空间 ID 和 Agent ID，下次可回车沿用或改选。
+2. CLI 核对平台的 DSH 和底座版本，在临时目录对同一份文件做静态检查和打包，并检查平台上传大小上限。它会跳过各层的 `.dsh-cloud/`、`.git/`、`node_modules/`、`.env*` 和包管理器认证配置，拒绝待上传内容中的符号链接。**其余文件即使被 Git 忽略也可能上传**。核对文件清单和目标后，按需填写版本说明，输入 `y` 才会上传。
+3. 上传后查看版本 ID、管理链接和预检结果。预检失败时保留原激活版本。版本就绪且已绑定可写会话库时，输入 `y` 激活。缺少会话库时，按提示打开运行配置，完成绑定后在版本管理页激活已有版本即可。云端模型和其他资源需单独配置，未配置模型也可以激活，但无法对话。
+
+如果使用控制台手动上传，压缩包**根目录必须直接包含 `package.json`**（不能多套一层目录），上限 64 MiB。只打包运行所需文件，排除 `.dsh-cloud/`、`.env`、`node_modules/`、`.git/` 和符号链接。在 Profile 根目录运行以下命令。
 
 ```sh
 tar -czf ../my-agent.tgz package.json pnpm-lock.yaml pnpm-workspace.yaml vendor cordis.patch.yml plugins

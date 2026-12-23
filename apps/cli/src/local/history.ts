@@ -6,7 +6,7 @@ import { buildForkSeed, buildSessionHeader, SessionId, SessionLogOffset, Session
 import { JsonlSessionPersistence } from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { isTerminalRun, type AgentExecution, type ModelSelection, type TraceHistory } from '@dsh-cloud/contracts'
 import { PlatformError } from '@dsh-cloud/platform'
-import { saveFile } from './files.ts'
+import { saveFile } from '../files.ts'
 import type { LocalRuntime } from './host.ts'
 import type { LocalRun, LocalTrace } from './protocol.ts'
 

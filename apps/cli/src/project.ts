@@ -1,13 +1,15 @@
 import { spawnSync } from 'node:child_process'
-import { cp, mkdir, readdir, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, readdir, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { inspectProfile } from '@dsh-cloud/platform/profiles'
 import base from '@dsh-cloud/profile-base/package.json' with { type: 'json' }
+import { saveFile } from './files.ts'
 
 export async function ensureLocalDirectory(dir: string) {
   const local = join(dir, '.dsh-cloud')
   await mkdir(local, { recursive: true })
-  await writeFile(join(local, '.gitignore'), '*\n')
+  if (!(await lstat(local)).isDirectory()) throw new Error('.dsh-cloud 必须是项目内的普通目录。')
+  saveFile(join(local, '.gitignore'), '*\n')
 }
 
 export async function initProfile(dir: string) {
