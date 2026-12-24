@@ -1,6 +1,6 @@
-import { useMemo, useState, type SubmitEvent } from 'react'
+import { memo, useMemo, useState, type SubmitEvent } from 'react'
 import { ChartGantt, Play, Wrench } from 'lucide-react'
-import type { LocalState, LocalTrace, ToolReply } from '../../cli/src/local/protocol'
+import type { LocalState, LocalTrace, ToolReply } from '@dsh-cloud/contracts/workbench'
 import { errorText } from '../src/ui'
 import { Explorer } from '../src/pages/traces/Explorer'
 import { traceNodes } from '../src/pages/traces/events'
@@ -9,15 +9,15 @@ import { Json } from '../src/pages/traces/Payload'
 import '../src/pages/traces/traces.css'
 import { api } from './api'
 
-export function Trace({ trace, run }: { trace: LocalTrace; run?: string }) {
+export const Trace = memo(function Trace({ trace, run }: { trace: LocalTrace; run?: string }) {
   return <div className="trace-detail">
     {trace.runs.length ? <Explorer key={run} trace={trace} initialRunId={run} /> :
       <div className="chat-empty"><ChartGantt size={32} /><strong>等待第一轮对话</strong>
         <span>发送消息后，在这里查看模型请求、工具调用和耗时。</span></div>}
   </div>
-}
+})
 
-export function Prompts({ trace, run }: { trace: LocalTrace; run?: string }) {
+export const Prompts = memo(function Prompts({ trace, run }: { trace: LocalTrace; run?: string }) {
   const [choice, setChoice] = useState('')
   const attempts = useMemo(() => traceNodes(trace).flatMap(n => n.event && n.attempt ?
     [{ id: n.id, seq: n.event.seq, attempt: n.attempt, run: n.run?.id }] : []), [trace])
@@ -29,7 +29,7 @@ export function Prompts({ trace, run }: { trace: LocalTrace; run?: string }) {
     </select></label>
     <ModelRequest key={current.id} attempt={current.attempt} events={trace.events} before={current.seq} />
   </div>
-}
+})
 
 type Property = { description?: string; type?: string; enum?: unknown[] }
 type Tool = LocalState['tools'][number]
@@ -53,7 +53,7 @@ function ToolForm({ tool, ready }: { tool: Tool; ready: boolean }) {
         if (!value && !schema.required?.includes(key)) return []
         return [[key, field.type === 'string' && !field.enum ? value : JSON.parse(value)]]
       }))
-      const reply = await api<ToolReply>('tool', { name: tool.name, args })
+      const reply = await api('tool', { name: tool.name, args })
       setOutput({ args, reply })
     } catch (e) { setError(e instanceof SyntaxError ? '请输入合法的 JSON 参数。' : errorText(e)) }
     finally { setBusy(false) }

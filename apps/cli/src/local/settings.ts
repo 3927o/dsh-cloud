@@ -3,35 +3,14 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Entry } from '@napi-rs/keyring'
 import { parseCredentialKey, type CredentialRecord } from '@deepseek-ai/dsh-credentials'
-import { z } from 'zod'
-import { protocols, providerPattern, reasoningLevels, type ModelProvider } from '@dsh-cloud/contracts'
+import type { CredentialRequest, MutateRecord } from '@dsh-cloud/contracts/runtime'
+import type { SettingsChange } from '@dsh-cloud/contracts/workbench'
+import type { ModelProvider } from '@dsh-cloud/contracts'
 import { databaseCredential, databaseKey, databaseRecord, databaseSlot, DEFAULT_MODEL, defaultSelection,
   isDatabaseCredential, isManagedCredential, isModelRef, isProviderKey, modelRecord, PlatformError, providerConfig,
   providerKey, resolveModelRef, SecretBox } from '@dsh-cloud/platform'
 import { configureProvider, probeDatabase, validateConfig, validateProvider } from '@dsh-cloud/platform/settings'
 import { saveFile } from '../files.ts'
-
-const id = z.string().regex(new RegExp(providerPattern))
-const model = z.string().max(256).regex(/^\S+$/)
-export const selection = z.object({ provider: id, model })
-const name = z.string().trim().min(1).max(128)
-const tokens = z.number().int().positive()
-const slot = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/)
-const ref = z.string().max(160).regex(/^[A-Za-z_][A-Za-z0-9_]*$/).refine(key => !isModelRef(key))
-const database = z.object({ type: z.enum(['postgres', 'mysql']), url: z.string().optional(),
-  readonly: z.boolean(), poolSize: z.int32().positive().optional() })
-const provider = z.object({
-  name, protocol: z.enum(protocols), baseURL: z.string(), previousBaseURL: z.string().optional(), apiKey: z.string().min(1).optional(),
-  models: z.array(z.object({ id: model, name: name.optional(), contextWindow: tokens.optional(), maxTokens: tokens.optional(),
-    input: z.array(z.enum(['text','image'])).nonempty().optional(), reasoningEfforts: z.array(z.enum(reasoningLevels)).optional() })),
-})
-export const change = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('provider'), id, value: provider.nullable() }),
-  z.object({ kind: z.literal('default'), value: selection.nullable() }),
-  z.object({ kind: z.literal('database'), slot, value: database.nullable() }),
-  z.object({ kind: z.literal('probe'), slot, value: database }),
-  z.object({ kind: z.literal('secret'), ref, value: z.string().min(1).nullable() }),
-])
 
 type Values = Map<string, CredentialRecord | string>
 const invalid = (message: string) => new PlatformError(400, message)
@@ -39,6 +18,7 @@ const invalid = (message: string) => new PlatformError(400, message)
 export class LocalSettings {
   private readonly file: string
   private data: Values = new Map()
+  private readonly writes = new Map<string, Promise<void>>()
   private keyId = randomUUID()
   private box?: SecretBox
 
@@ -68,27 +48,48 @@ export class LocalSettings {
     this.data = next
   }
 
-  read(key: string) {
+  private read(key: string) {
     const value = this.data.get(key)
     return typeof value === 'string' ? undefined : value
   }
 
-  list() {
+  private list() {
     return [...this.data].flatMap(([key, value]) =>
       typeof value === 'string' ? [] : [{ key: parseCredentialKey(key), kind: value.kind }])
   }
 
-  async resolve(ref: string) {
+  private async resolve(ref: string) {
     const value = isModelRef(ref) ? await resolveModelRef(ref, async key => this.read(key)) : this.data.get(ref)
     if (typeof value === 'string') return { value, source: 'local' }
   }
 
-  updateRecord(key: string, record?: CredentialRecord) {
+  async credential(request: CredentialRequest, signal: AbortSignal, mutate: MutateRecord) {
+    switch (request.method) {
+      case 'resolve': return this.resolve(request.ref)
+      case 'listRecords': return this.list()
+      case 'readRecord': return this.read(request.key)
+    }
+    const { key } = request
     if (isManagedCredential(key)) throw invalid('请在开发配置中修改此资源。')
-    const next = new Map(this.data)
-    if (record) next.set(key, record)
-    else next.delete(key)
-    this.save(next)
+    // Serialize the entire read/modify/write for this key, including the plugin callback.
+    const previous = this.writes.get(key)
+    const done = Promise.withResolvers<void>()
+    this.writes.set(key, done.promise)
+    try {
+      await previous
+      signal.throwIfAborted()
+      const current = this.read(key)
+      const record = request.method === 'modifyRecord' ? await mutate(current) : undefined
+      if (request.method === 'modifyRecord' && !record) return current
+      const next = new Map(this.data)
+      if (record) next.set(key, record)
+      else next.delete(key)
+      this.save(next)
+      return record
+    } finally {
+      if (this.writes.get(key) === done.promise) this.writes.delete(key)
+      done.resolve()
+    }
   }
 
   summary() {
@@ -109,10 +110,11 @@ export class LocalSettings {
     return { providers, defaultModel: defaultSelection(this.read(DEFAULT_MODEL)) ?? null, databases, secrets }
   }
 
-  async configure(input: z.infer<typeof change>) {
+  async configure(input: SettingsChange) {
     const next = new Map(this.data)
     switch (input.kind) {
       case 'secret':
+        if (isModelRef(input.ref)) throw invalid('该凭据名已由模型连接保留。')
         if (input.value === null) next.delete(input.ref)
         else next.set(input.ref, input.value)
         break
@@ -136,11 +138,17 @@ export class LocalSettings {
         }
         break
       }
+      case 'removeDatabase':
+        next.delete(databaseKey(input.slot))
+        break
       case 'probe':
       case 'database': {
         const key = databaseKey(input.slot)
-        if (!input.value) { next.delete(key); break }
         const current = this.read(key)
+        if (input.kind === 'database') {
+          if (input.action === 'add' && current) throw new PlatformError(409, '数据库名称已存在，请编辑已有数据库。')
+          if (input.action === 'edit' && !current) throw new PlatformError(409, '数据库已删除，请重新添加。')
+        }
         const { type, readonly, poolSize } = input.value
         const url = input.value.url ?? (current && databaseCredential(current).config.url)
         if (!url) throw invalid('请填写数据库连接地址。')

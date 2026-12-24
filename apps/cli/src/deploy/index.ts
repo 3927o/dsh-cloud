@@ -104,8 +104,7 @@ export async function deploy(dir: string) {
         console.log('已上传，未激活。')
         return
       }
-      try { await platform.activate(agent.id, version.id) }
-      catch (error) { throw new Error('已上传，未激活。激活失败。' + (error as Error).message, { cause: error }) }
+      await platform.activate(agent.id, version.id)
     }
     console.log('已激活 · ' + version.id)
   } finally {

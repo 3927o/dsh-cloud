@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Plus, X } from 'lucide-react'
-import { protocols, providerPattern, reasoningLevels, type ModelConfig, type ModelProvider, type ModelSelection } from '@dsh-cloud/contracts'
+import { protocols, providerPattern, reasoningLevels, type ModelConfig, type ModelProvider, type ModelSelection, type ProviderUpdate } from '@dsh-cloud/contracts'
 import { Editor, IconButton, field } from '../ui'
 import './models.css'
 
@@ -32,7 +32,7 @@ export function ModelSelect({ providers, value, onChange, empty, disabled }: {
 
 export function ProviderEditor({ providers, current, close, save, catalog, shared }: {
   catalog: { data?: ModelProvider[]; error?: Error | null }; shared?: boolean
-  providers: ModelProvider[]; current?: ModelProvider; close: () => void; save: (route: string, body: unknown) => Promise<void>
+  providers: ModelProvider[]; current?: ModelProvider; close: () => void; save: (route: string, body: ProviderUpdate) => Promise<void>
 }) {
   const [preset, setPreset] = useState(current?.id ?? '')
   const [id, setId] = useState(current?.id ?? '')

@@ -1,4 +1,5 @@
 import { Entry } from '@napi-rs/keyring'
+import { isIPv4 } from 'node:net'
 import { stripVTControlCharacters } from 'node:util'
 import { z } from 'zod'
 import { roles } from '@dsh-cloud/contracts'
@@ -25,6 +26,8 @@ const version = z.object({
 })
 export type Deployment = z.infer<typeof version>
 
+class Rejected extends Error {}
+
 async function result<T>(response: Response, schema: z.ZodType<T>): Promise<T> {
   if (!response.headers.get('content-type')?.includes('application/json')) {
     throw new Error('平台未返回 JSON，请检查站点地址和 /platform 路由。HTTP ' + response.status)
@@ -32,7 +35,9 @@ async function result<T>(response: Response, schema: z.ZodType<T>): Promise<T> {
   const body = await response.json()
   if (!response.ok) {
     const reason = typeof body.message === 'string' ? stripVTControlCharacters(body.message) : response.statusText
-    throw new Error('平台请求失败（HTTP ' + response.status + '）' + reason)
+    const message = '平台请求失败（HTTP ' + response.status + '）' + reason
+    if (response.status >= 400 && response.status < 500) throw new Rejected(message)
+    throw new Error(message)
   }
   const parsed = schema.safeParse(body)
   if (!parsed.success) throw new Error('平台响应格式不匹配，请确认 CLI 与目标平台版本一致。')
@@ -46,6 +51,9 @@ export class Platform {
   private readonly site: string
 
   constructor(site: string, terminal: Terminal) {
+    const { protocol, hostname } = new URL(site)
+    const loopback = hostname === 'localhost' || hostname === '[::1]' || (isIPv4(hostname) && hostname.startsWith('127.'))
+    if (protocol !== 'https:' && !loopback) throw new Error('远程部署必须使用 HTTPS。仅本机回环地址允许使用 HTTP。')
     this.terminal = terminal
     this.site = site
     this.entry = new Entry('dsh-cloud.deploy', site)
@@ -112,9 +120,21 @@ export class Platform {
     })
   }
 
-  activate(id: string, versionId: string) {
-    return this.request('/agents/' + id + '/versions/' + versionId + '/activate', z.object({ activeVersionId: z.literal(versionId) }), {
-      method: 'POST',
-    })
+  async activate(id: string, versionId: string) {
+    const path = '/agents/' + id + '/versions/' + versionId
+    try {
+      await this.request(path + '/activate', z.object({ activeVersionId: z.literal(versionId) }), { method: 'POST' })
+    } catch (error) {
+      if (error instanceof Rejected) throw new Error('已上传，激活被拒绝。' + error.message, { cause: error })
+      // The transaction can commit before the response is lost. Never replay the write.
+      let current
+      try { current = await this.request(path, z.object({ id: z.literal(versionId), isActive: z.boolean() })) }
+      catch (queryError) {
+        throw new Error('已上传，激活结果未知。请在版本管理页核对。' + (queryError as Error).message, { cause: queryError })
+      }
+      if (!current.isActive) {
+        throw new Error('已上传，回查时本版本尚未激活。请在版本管理页核对。' + (error as Error).message, { cause: error })
+      }
+    }
   }
 }

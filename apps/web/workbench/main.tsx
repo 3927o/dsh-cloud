@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { ArrowUp, Braces, ChartGantt, FileText, MessageSquarePlus, RotateCcw, Settings2, Square, SquareTerminal, Wrench } from 'lucide-react'
 import type { ModelSelection } from '@dsh-cloud/contracts'
-import type { LocalState, LocalTrace } from '../../cli/src/local/protocol'
+import type { LocalState, LocalTrace } from '@dsh-cloud/contracts/workbench'
 import { Brand, errorText, Feedback, short } from '../src/ui'
 import '../tokens.css'
 import '../styles.css'
@@ -19,7 +19,6 @@ const tabs = [['执行追踪', ChartGantt], ['提示词', FileText], ['工具', 
 const labels = { loading: '加载中', ready: '已就绪', error: '加载失败', pending: '等待重载' }
 
 function App() {
-  const offline = useEvents()
   const { data, error } = useLocal<LocalState>('state')
   const [session, setSession] = useState<{ id: string; run?: string }>()
   const [settings, open] = useState(false)
@@ -33,7 +32,7 @@ function App() {
   return <>
     <Workbench key={session.id} state={data} session={session.id} initial={session.run}
       switchTo={(id, run) => setSession({ id, run })} configure={() => open(true)}
-      offline={offline || !!error} />
+      offline={!!error} />
     {settings && <Settings data={data.settings} close={() => open(false)} />}
   </>
 }
@@ -43,6 +42,11 @@ function Workbench({ state, session, initial, switchTo, configure, offline }: {
 }) {
   const history = useLocal<LocalTrace>('session/' + session)
   const trace = history.data
+  const { disconnected, stream } = useEvents(session)
+  const turns = useMemo(() => trace ? conversation(trace) : [], [trace])
+  const lastTurn = turns.at(-1)
+  const messages = lastTurn?.status === 'running' && stream?.runId === lastTurn.id
+    ? [...turns.slice(0, -1), { ...lastTurn, text: stream.text }] : turns
   const [tab, setTab] = useState<string>('执行追踪')
   const [selected, select] = useState(initial)
   const [input, setInput] = useState('')
@@ -56,7 +60,8 @@ function Workbench({ state, session, initial, switchTo, configure, offline }: {
   const source = trace?.runs.find(r => r.id === run)?.source
   const active = state.sessions.find(s => s.id === session)
   const busy = submitting || active?.running
-  const ready = state.status === 'ready' && !offline
+  const connected = !offline && !disconnected
+  const ready = state.status === 'ready' && connected
   const { providers, defaultModel } = state.settings
   const selection = trace?.events.findLast(e => e.type === 'model/selection' || e.type === 'request/header')
   const previous = selection?.type === 'model/selection' ? selection.data : selection?.data.header.config
@@ -64,13 +69,13 @@ function Workbench({ state, session, initial, switchTo, configure, offline }: {
   const available = current && providers.some(p => p.id === current.provider && p.models.some(m => m.id === current.model))
   const title = current ? (previous ? '会话 · ' : '默认 · ') + current.provider + ' / ' + current.model : '请选择模型'
   const canSend = ready && !busy && !!input.trim() && !!trace && !!(model || available)
-  function inspect(id: string) { select(id); setTab('执行追踪') }
+  const inspect = useCallback((id: string) => { select(id); setTab('执行追踪') }, [])
   async function rerun() {
     if (!last || busy || !ready) return
     setSubmitting(true)
     setError('')
     try {
-      const result = await api<{ sessionId: string }>('rerun', { sessionId: session, runId: last.id, model })
+      const result = await api('rerun', { sessionId: session, runId: last.id, model })
       switchTo(result.sessionId)
     } catch (e) { setError(errorText(e)) }
     finally { setSubmitting(false) }
@@ -98,8 +103,8 @@ function Workbench({ state, session, initial, switchTo, configure, offline }: {
   return <main className="workbench">
     <header className="local-bar">
       <Brand /><span className="project truncate" title={state.project}>{state.project}</span>
-      <button className="runtime" data-state={offline ? 'error' : state.status} onClick={() => setTab('插件与日志')}>
-        <span className="dot" />{offline ? '连接已断开' : labels[state.status]}</button>
+      <button className="runtime" data-state={connected ? state.status : 'error'} onClick={() => setTab('插件与日志')}>
+        <span className="dot" />{connected ? labels[state.status] : '连接已断开'}</button>
       <ModelSelect providers={providers} value={model ?? (!available ? current : null)} empty={title} onChange={setModel} disabled={busy} />
       <button className="btn btn-secondary" onClick={configure}><Settings2 />开发配置</button>
     </header>
@@ -115,7 +120,7 @@ function Workbench({ state, session, initial, switchTo, configure, offline }: {
         </div>
         {source && <button className="source-run" onClick={() => switchTo(source.sessionId, source.runId)}>
           ← 回到原会话 · Run {short(source.runId)}</button>}
-        {!trace ? <Feedback error={history.error} /> : <Messages turns={conversation(trace)} selected={run} select={inspect}
+        {!trace ? <Feedback error={history.error} /> : <Messages turns={messages} selected={run} select={inspect}
           empty={<div className="chat-empty"><MessageSquarePlus size={32} strokeWidth={1.5} /><strong>开始调试 {state.project}</strong>
             {providers.length ? <span>选择模型后发送第一条消息。</span> : <><span>添加模型后即可试聊，也可以直接试跑工具。</span>
               <div className="row"><button className="btn btn-secondary btn-sm" onClick={configure}>配置模型</button>

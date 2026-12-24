@@ -5,17 +5,16 @@ import { basename, join } from 'node:path'
 import fastify from 'fastify'
 import serve from '@fastify/static'
 import { z } from 'zod'
+import { requests, sessionRef, type LocalState, type WorkbenchEvent } from '@dsh-cloud/contracts/workbench'
 import { readProfile } from '@dsh-cloud/platform/profiles'
 import { modelCatalog } from '@dsh-cloud/platform/settings'
 import { ensureLocalDirectory, installDependencies } from '../project.ts'
+import { ownProject } from './owner.ts'
 import { History } from './history.ts'
-import { RuntimeManager } from './reload.ts'
-import { change, LocalSettings, selection } from './settings.ts'
-import type { LocalState } from './protocol.ts'
+import { RuntimeManager } from './manager.ts'
+import { LocalSettings } from './settings.ts'
 
-const run = z.object({ sessionId: z.uuid(), input: z.string().trim().min(1), context: z.unknown().optional(), model: selection.optional() })
-const rerun = z.object({ sessionId: z.uuid(), runId: z.uuid(), model: selection.optional() })
-const tool = z.object({ name: z.string().min(1), args: z.record(z.string(), z.unknown()) })
+const frame = (event: WorkbenchEvent) => 'data: ' + JSON.stringify(event) + '\n\n'
 
 function openBrowser(url: string) {
   const [command, ...args] = process.platform === 'darwin' ? ['open', url] : process.platform === 'win32'
@@ -30,18 +29,21 @@ function openBrowser(url: string) {
 export async function dev(dir: string) {
   await readProfile(dir)
   await ensureLocalDirectory(dir)
+  const data = join(dir, '.dsh-cloud')
+  await using owner = await ownProject(data)
   if (!existsSync(join(dir, 'node_modules/@dsh-cloud/profile-base'))) installDependencies(dir, true)
 
-  const data = join(dir, '.dsh-cloud')
   const settings = new LocalSettings(data)
-  const history = new History(data)
-  const clients = new Set<ServerResponse>()
-  function notify(type: string, value: unknown = null) {
-    const frame = 'event: ' + type + '\ndata: ' + JSON.stringify(value) + '\n\n'
-    for (const client of clients) client.write(frame)
+  await using history = new History(data)
+  const clients = new Map<ServerResponse, string>()
+  function notify(event: WorkbenchEvent) {
+    const message = frame(event)
+    for (const [client, sessionId] of clients) {
+      if (event.type === 'state' || event.sessionId === sessionId) client.write(message)
+    }
   }
-  const manager = new RuntimeManager(dir, settings, () => notify('state'))
-  const app = fastify()
+  const manager = new RuntimeManager(dir, settings, history, notify)
+  const app = fastify({ forceCloseConnections: true })
   let site: URL
   app.addHook('onRequest', async (request, reply) => {
     const { host, origin, 'sec-fetch-site': source } = request.headers
@@ -55,12 +57,15 @@ export async function dev(dir: string) {
     if (error instanceof z.ZodError) return reply.code(400).send({ error: '参数无效，请检查 ' + error.issues[0].path.join('.') })
     reply.code(error.statusCode ?? 500).send({ error: error.message })
   })
-  app.get('/api/events', async (_, reply) => {
+  app.get('/api/events', async (request, reply) => {
+    const { sessionId } = sessionRef.parse(request.query)
     reply.hijack()
     const response = reply.raw
     response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' })
-    clients.add(response)
-    response.write('event: state\ndata: null\n\n')
+    clients.set(response, sessionId)
+    response.write(frame({ type: 'state', sessionId }))
+    const stream = manager.stream(sessionId)
+    if (stream) response.write(frame({ type: 'stream', sessionId, runId: stream.runId, delta: stream.text, reset: true }))
     response.once('close', () => clients.delete(response))
   })
   app.get('/api/state', () => ({
@@ -68,33 +73,31 @@ export async function dev(dir: string) {
   } satisfies LocalState))
   app.get('/api/catalog', () => modelCatalog())
   app.post('/api/settings', async request => {
-    const result = await settings.configure(change.parse(request.body))
-    if (!result) notify('state')
+    const result = await settings.configure(requests.settings.parse(request.body))
+    if (!result) notify({ type: 'state' })
     return result ?? { ok: true }
   })
-  app.get('/api/session/:id', request => history.trace(z.object({ id: z.uuid() }).parse(request.params).id))
-  app.post('/api/run', request => manager.use(host => history.run(host, run.parse(request.body), notify)))
+  app.get('/api/session/:sessionId', request => history.trace(sessionRef.parse(request.params).sessionId))
+  app.post('/api/run', request => manager.submit(requests.run.parse(request.body)))
   app.post('/api/rerun', async (request, reply) => {
-    const input = rerun.parse(request.body)
-    await manager.use(host => history.rerun(host, input, notify, sessionId => reply.send({ sessionId })))
+    await manager.submit(requests.rerun.parse(request.body), sessionId => reply.send({ sessionId }))
   })
   app.post('/api/cancel', request => {
-    history.cancel(z.object({ sessionId: z.uuid() }).parse(request.body).sessionId)
+    manager.cancel(requests.cancel.parse(request.body).sessionId)
     return { ok: true }
   })
-  app.post('/api/tool', request => {
-    const { name, args } = tool.parse(request.body)
-    return manager.use(host => host.tool(name, args))
-  })
+  app.post('/api/tool', request => manager.tool(requests.tool.parse(request.body)))
   app.register(serve, { root: join(import.meta.dirname, 'workbench') })
 
-  async function close() {
-    for (const client of clients) client.end()
-    await Promise.all([app.close(), history.close(), manager.close()])
+  const stop = Promise.withResolvers<void>()
+  try {
+    site = new URL(await app.listen({ port: 0, host: '127.0.0.1' }))
+    for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, stop.resolve)
+    console.log('本地开发工作台 ' + site.href + '　按 Ctrl+C 退出')
+    openBrowser(site.href)
+    await stop.promise
+  } finally {
+    for (const client of clients.keys()) client.end()
+    await Promise.all([app.close(), manager.close()])
   }
-  try { site = new URL(await app.listen({ port: 0, host: '127.0.0.1' })) }
-  catch (error) { await close(); throw error }
-  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, close)
-  console.log('本地开发工作台 ' + site.href + '　按 Ctrl+C 退出')
-  openBrowser(site.href)
 }

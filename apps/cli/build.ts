@@ -9,7 +9,7 @@ const template = join(import.meta.dirname, 'template')
 await packProfileBase(template)
 const dist = join(import.meta.dirname, 'dist')
 const host = join(dist, 'host')
-const external = Object.keys(manifest.dependencies)
+const external = [...Object.keys(manifest.dependencies), '@deepseek-ai/node-addon-system/flock']
 await build({
   input: join(import.meta.dirname, 'src/main.ts'), external, platform: 'node',
   output: { dir: dist, format: 'esm', cleanDir: true },

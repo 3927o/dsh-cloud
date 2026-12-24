@@ -1,6 +1,6 @@
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { projectToolSchema } from '@deepseek-ai/dsh-tools'
-import type { Inventory, ToolReply } from './protocol.ts'
+import type { Inventory, ToolReply } from '@dsh-cloud/contracts/workbench'
 import { join } from 'node:path'
 import * as jsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { RuntimeCore } from '@dsh-cloud/runtime'
@@ -10,7 +10,7 @@ import type { RuntimeMessage, WorkerMessage } from '@dsh-cloud/contracts/runtime
 
 export type FromHost = WorkerMessage | { type: 'shutdown' }
   | { type: 'tool'; request: string; name: string; args: Record<string, unknown> }
-export type FromRuntime = RuntimeMessage | { type: 'boot.error'; error: string }
+export type FromRuntime = Exclude<RuntimeMessage, { type: 'ready' }> | { type: 'boot.error'; error: string }
   | { type: 'inventory'; inventory: Inventory }
   | { type: 'tool.result'; request: string; reply: ToolReply }
 const send = (message: FromRuntime) => process.send!(message)
@@ -71,7 +71,6 @@ try {
     })),
     tools: tools.getAll().map(tool => projectToolSchema(tool, true)),
   } })
-  send({ type: 'ready' })
 } catch (error) {
   send({ type: 'boot.error', error: (error as Error).stack ?? String(error) })
 }

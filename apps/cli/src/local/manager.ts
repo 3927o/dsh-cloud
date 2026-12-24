@@ -1,0 +1,129 @@
+import { randomUUID } from 'node:crypto'
+import { watch, type FSWatcher } from 'node:fs'
+import type { TerminalRunStatus } from '@dsh-cloud/contracts'
+import type { AgentRuntimeEvent } from '@dsh-cloud/contracts/runtime'
+import type { LocalState, WorkbenchEvent, WorkbenchInput } from '@dsh-cloud/contracts/workbench'
+import { PlatformError } from '@dsh-cloud/platform'
+import type { History } from './history.ts'
+import { LocalRuntime } from './host.ts'
+import type { LocalSettings } from './settings.ts'
+
+type Notify = (event: WorkbenchEvent) => void
+type Job = { controller: AbortController; stream?: { runId: string; text: string } }
+
+export class RuntimeManager {
+  private host?: LocalRuntime
+  private readonly watcher: FSWatcher
+  private timer?: NodeJS.Timeout
+  private pending = true
+  private closed = false
+  private readonly jobs = new Map<string, Job>()
+  private readonly drained = Promise.withResolvers<void>()
+  private startError?: string
+  private readonly logs: string[] = []
+  private readonly start: () => LocalRuntime
+  private readonly notify: Notify
+  private readonly history: History
+
+  constructor(dir: string, settings: LocalSettings, history: History, notify: Notify) {
+    this.history = history
+    this.notify = notify
+    this.start = () => new LocalRuntime(dir, settings, message => {
+      this.logs.push(message.trimEnd().slice(-8192))
+      if (this.logs.length > 200) this.logs.shift()
+      notify({ type: 'state' })
+    }, () => notify({ type: 'state' }))
+    this.watcher = watch(dir, { recursive: true }, (_, file) => {
+      if (file && /(^|[/\\])(\.dsh-cloud|\.git|node_modules)([/\\]|$)/.test(file)) return
+      this.pending = true
+      clearTimeout(this.timer)
+      this.timer = setTimeout(() => { this.timer = undefined; void this.reload() }, 180)
+      notify({ type: 'state' })
+    })
+    void this.reload()
+  }
+
+  state() {
+    const error = this.pending ? undefined : this.startError ?? this.host?.error
+    const status: LocalState['status'] = this.pending ? 'pending' : error ? 'error' : this.host?.inventory ? 'ready' : 'loading'
+    return { status, error, logs: this.logs, ...(this.host?.inventory ?? { plugins: [], tools: [] }) }
+  }
+
+  private async reload() {
+    if (this.closed || !this.pending || this.jobs.size || this.timer) return
+    // Startup is interruptible. Only admitted jobs can keep an old process alive.
+    await this.host?.close()
+    if (this.closed || !this.pending || this.timer) return
+    this.pending = false
+    this.startError = undefined
+    this.host = undefined
+    try { this.host = this.start() }
+    catch (error) { this.startError = (error as Error).message }
+    this.notify({ type: 'state' })
+  }
+
+  private async use<T>(id: string, execute: (host: LocalRuntime, job: Job) => Promise<T>) {
+    if (this.closed || this.pending || !this.host?.inventory) throw new PlatformError(409, 'Runtime 尚未就绪，请查看插件与日志。')
+    const job = { controller: new AbortController() }
+    this.jobs.set(id, job)
+    try { return await execute(this.host, job) }
+    finally {
+      this.jobs.delete(id)
+      if (this.closed && !this.jobs.size) this.drained.resolve()
+      void this.reload()
+    }
+  }
+
+  tool({ name, args }: WorkbenchInput['tool']) {
+    const request = randomUUID()
+    return this.use(request, host => host.tool(request, name, args))
+  }
+
+  cancel(sessionId: string) { this.jobs.get(sessionId)?.controller.abort() }
+
+  stream(sessionId: string) { return this.jobs.get(sessionId)?.stream }
+
+  submit(input: WorkbenchInput['run' | 'rerun'], accepted?: (sessionId: string) => void) {
+    if (this.jobs.has(input.sessionId)) throw new PlatformError(409, '当前会话正在执行。')
+    const sessionId = 'runId' in input ? randomUUID() : input.sessionId
+    return this.use(sessionId, async (host, job) => {
+      const run = await this.history.begin(sessionId, host.id, input)
+      const { signal } = job.controller
+      this.notify({ type: 'state', sessionId })
+      accepted?.(sessionId)
+      const emit = (event: AgentRuntimeEvent) => this.forward(job, sessionId, run.id, event)
+      let status: TerminalRunStatus
+      let error: string | null = null
+      try { status = await host.execute(run, signal, emit) }
+      catch (cause) {
+        status = signal.aborted ? 'cancelled' : 'failed'
+        if (!signal.aborted) error = (cause as Error).message
+      }
+      this.history.finish(sessionId, status, error)
+      this.notify({ type: 'state', sessionId })
+      return { id: run.id }
+    })
+  }
+
+  private forward(job: Job, sessionId: string, runId: string, message: AgentRuntimeEvent) {
+    if (message.type === 'session') return this.notify({ type: 'event', sessionId, runId, event: message.event })
+    const { frame } = message
+    if (frame.type === 'start') {
+      job.stream = { runId, text: '' }
+      this.notify({ type: 'stream', sessionId, runId, delta: '', reset: true })
+    } else if (frame.type === 'chunk' && frame.chunk.type === 'text-delta') {
+      const delta = frame.chunk.text
+      job.stream!.text += delta
+      this.notify({ type: 'stream', sessionId, runId, delta })
+    }
+  }
+
+  async close() {
+    this.closed = true
+    this.watcher.close()
+    clearTimeout(this.timer)
+    for (const job of this.jobs.values()) job.controller.abort()
+    await this.host?.close()
+    if (this.jobs.size) await this.drained.promise
+  }
+}

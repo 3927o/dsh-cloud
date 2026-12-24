@@ -2,7 +2,7 @@ import { useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Boxes, Database, KeyRound, Pencil, Plus, Trash2, X } from 'lucide-react'
 import type { ModelProvider } from '@dsh-cloud/contracts'
-import type { LocalState } from '../../cli/src/local/protocol'
+import type { LocalState, SettingsChange } from '@dsh-cloud/contracts/workbench'
 import { Editor, errorText, field, IconButton } from '../src/ui'
 import { ModelSelect, ProviderEditor } from '../src/pages/ModelFields'
 import { api, cache, useLocal } from './api'
@@ -10,9 +10,9 @@ import { api, cache, useLocal } from './api'
 type Resources = LocalState['settings']
 type Connection = Resources['databases'][number]
 type Action = { kind: 'provider'; current?: ModelProvider } | { kind: 'database'; current?: Connection } |
-  { kind: 'secret'; ref?: string } | { kind: 'remove'; name: string; body: object } | { kind: 'default' }
+  { kind: 'secret'; ref?: string } | { kind: 'remove'; name: string; body: SettingsChange } | { kind: 'default' }
 
-async function save(body: object) {
+async function save(body: SettingsChange) {
   await api('settings', body)
   await cache.invalidateQueries({ queryKey: ['state'] })
 }
@@ -22,7 +22,7 @@ function DatabaseEditor({ current, close }: { current?: Connection; close: () =>
   const [testing, setTesting] = useState(false)
   const fields = (data: FormData) => ({
     slot: field(data, 'slot'), value: {
-      type: field(data, 'type'), url: field(data, 'url') || undefined,
+      type: field(data, 'type') as 'postgres' | 'mysql', url: field(data, 'url') || undefined,
       poolSize: Number(field(data, 'pool')), readonly: data.has('readonly'),
     },
   })
@@ -31,7 +31,7 @@ function DatabaseEditor({ current, close }: { current?: Connection; close: () =>
     setTesting(true)
     setResult('')
     try {
-      const probe = await api<{ ok: boolean; latencyMs: number; error?: string }>('settings', {
+      const probe = await api('settings', {
         kind: 'probe', ...fields(new FormData(form)),
       })
       setResult(probe.ok ? '连接成功 · ' + probe.latencyMs + ' ms' : probe.error!)
@@ -39,7 +39,7 @@ function DatabaseEditor({ current, close }: { current?: Connection; close: () =>
     finally { setTesting(false) }
   }
   return <Editor title={current ? '编辑数据库' : '添加数据库'} onClose={close}
-    save={form => save({ kind: 'database', ...fields(form) })}>
+    save={form => save({ kind: 'database', action: current ? 'edit' : 'add', ...fields(form) })}>
     <label className="field">插件使用的名称<input className="input mono" name="slot" defaultValue={current?.slot}
       pattern="[a-z][a-z0-9_\-]{0,63}" readOnly={!!current} required placeholder="kb" /></label>
     <div className="model-pair">
@@ -62,7 +62,7 @@ export function Settings({ data, close }: { data: Resources; close: () => void }
   const [model, select] = useState(data.defaultModel)
   const done = () => edit(undefined)
   const add = (label: string, action: Action) => <button className="btn btn-sm btn-secondary" onClick={() => edit(action)}><Plus />{label}</button>
-  const item = (name: string, detail: string, action: Action, remove: object) =>
+  const item = (name: string, detail: string, action: Action, remove: SettingsChange) =>
     <div className="kv-row" key={name}>
       <div className="kv-main"><strong>{name}</strong><div className="kv-meta">{detail}</div></div>
       <div className="icon-actions">
@@ -91,7 +91,7 @@ export function Settings({ data, close }: { data: Resources; close: () => void }
           <section className="panel">
             <div className="panel-header"><h2 className="panel-title"><Database />业务数据库</h2>{add('添加数据库', { kind: 'database' })}</div>
             {data.databases.map(db => item(db.slot, db.type + ' · ' + db.target + (db.readonly ? ' · 只读' : ' · 读写') + ' · 连接池 ' + db.poolSize,
-              { kind: 'database', current: db }, { kind: 'database', slot: db.slot, value: null }))}
+              { kind: 'database', current: db }, { kind: 'removeDatabase', slot: db.slot }))}
           </section>
           <section className="panel">
             <div className="panel-header"><h2 className="panel-title"><KeyRound />业务凭据</h2>{add('添加凭据', { kind: 'secret' })}</div>
@@ -107,7 +107,7 @@ export function Settings({ data, close }: { data: Resources; close: () => void }
         {action?.kind === 'secret' && <Editor title={action.ref ? '替换凭据' : '添加凭据'} onClose={done} save={form => {
           const ref = field(form, 'ref')
           if (!action.ref && data.secrets.includes(ref)) throw new Error('凭据名已存在，请编辑已有凭据。')
-          return save({ kind: 'secret', ref, value: form.get('value') })
+          return save({ kind: 'secret', ref, value: String(form.get('value')) })
         }}>
           <label className="field">名称<input className="input mono" required name="ref" readOnly={!!action.ref}
             defaultValue={action.ref} pattern="[A-Za-z_][A-Za-z0-9_]{0,159}" placeholder="SERVICE_KEY" /></label>
