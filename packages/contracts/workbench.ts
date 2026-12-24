@@ -27,11 +27,12 @@ const change = z.discriminatedUnion('kind', [
 ])
 
 export const sessionRef = z.object({ sessionId: z.uuid() })
+const runRef = sessionRef.extend({ runId: z.uuid() })
 export const requests = {
   settings: change,
   run: sessionRef.extend({ input: z.string().trim().min(1), context: z.unknown().optional(), model: selection.optional() }),
-  rerun: sessionRef.extend({ runId: z.uuid(), model: selection.optional() }),
-  cancel: sessionRef,
+  rerun: runRef.extend({ model: selection.optional() }),
+  cancel: runRef,
   tool: z.object({ name: z.string().min(1), args: z.record(z.string(), z.unknown()) }),
 }
 export type WorkbenchInput = { [K in keyof typeof requests]: z.infer<typeof requests[K]> }

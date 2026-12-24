@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { fork, type ChildProcess } from 'node:child_process'
+import { execFile, fork, type ChildProcess } from 'node:child_process'
 import { addAbortListener } from 'node:events'
 import { join } from 'node:path'
 import type { AgentExecution } from '@dsh-cloud/contracts'
@@ -12,8 +12,17 @@ import type { FromHost, FromRuntime } from './runtime.ts'
 type CredentialChange = Extract<CredentialCall, { type: 'credentials.changed' }>
 type Execution = PromiseWithResolvers<'completed' | 'cancelled'> & { event: (event: AgentRuntimeEvent) => void }
 
+function killRuntime(child: ChildProcess) {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return
+  if (process.platform === 'win32') {
+    execFile(join(process.env.SystemRoot!, 'System32/taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'],
+      { windowsHide: true, timeout: 2000 }, error => { if (error) child.kill('SIGKILL') })
+  } else child.kill('SIGKILL')
+}
+
 export class LocalRuntime {
   readonly id = randomUUID()
+  readonly dependencies = new Set<string>()
   inventory?: Inventory
   private readonly tools = new Map<string, PromiseWithResolvers<ToolReply>>()
   private readonly child: ChildProcess
@@ -22,6 +31,7 @@ export class LocalRuntime {
   private readonly settings: LocalSettings
   private readonly changes = new Map<number, PromiseWithResolvers<CredentialChange>>()
   private readonly stopped = new AbortController()
+  private readonly stop: (error?: Error) => void
   private closing = false
 
   constructor(dir: string, settings: LocalSettings, log: (message: string) => void, changed: () => void) {
@@ -31,33 +41,47 @@ export class LocalRuntime {
       cwd: dir, env, execArgv: [], silent: true, detached: true,
     })
     for (const stream of [child.stdout!, child.stderr!]) stream.setEncoding('utf8').on('data', log)
-    this.exited = new Promise(resolve => child.once('close', () => resolve()))
-    const deadline = setTimeout(() => fail(new Error('Runtime 启动超过 60 秒，请检查插件初始化。')), 60_000)
-    const fail = (error: Error) => {
+    const deadline = setTimeout(() => this.stop(new Error('Runtime 启动超过 60 秒，请检查插件初始化。')), 60_000)
+    this.stop = (error = new Error('Runtime 已关闭。')) => {
       if (this.stopped.signal.aborted) return
       clearTimeout(deadline)
       this.stopped.abort(error)
       this.inventory = undefined
       for (const request of [...this.tools.values(), ...this.runs.values(), ...this.changes.values()]) request.reject(error)
-      if (!this.closing) {
-        child.kill('SIGKILL')
-        changed()
-      }
+      killRuntime(child)
+      if (!this.closing) changed()
     }
     child.on('message', (message: FromRuntime) => {
       if (this.stopped.signal.aborted) return
       try {
-        if (message.type === 'boot.error') return fail(new Error(message.error))
+        if (message.type === 'boot.error') return this.stop(new Error(message.error))
+        if (message.type === 'disposed') return this.stop()
+        if (message.type === 'dependency') return this.dependencies.add(message.file)
         if (message.type === 'inventory') {
           clearTimeout(deadline)
           this.inventory = message.inventory
           changed()
         } else this.receive(message)
-      } catch (error) { fail(error as Error) }
+      } catch (error) { this.stop(error as Error) }
     })
-    child.on('error', fail)
-    child.once('disconnect', () => fail(new Error('Runtime 连接已断开。')))
-    child.once('exit', (code, signal) => fail(new Error('Runtime 已退出（' + (signal ?? code) + '）')))
+    child.on('error', this.stop)
+    child.once('disconnect', () => this.stop(new Error('Runtime 连接已断开。')))
+    this.exited = new Promise(resolve => {
+      const pid = child.pid
+      if (!pid) return child.once('error', () => resolve())
+      child.once('exit', (code, signal) => {
+        // On macOS the group leader may still be a zombie at IPC disconnect.
+        if (process.platform !== 'win32') {
+          try { process.kill(-pid, 'SIGKILL') }
+          catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error }
+        }
+        // A helper can keep inherited pipes open long after the Runtime exits.
+        child.stdout!.destroy()
+        child.stderr!.destroy()
+        this.stop(new Error('Runtime 已退出（' + (signal ?? code) + '）'))
+        resolve()
+      })
+    })
   }
 
   get error(): string | undefined { return this.stopped.signal.reason?.message }
@@ -127,8 +151,8 @@ export class LocalRuntime {
     if (this.closing || this.stopped.signal.aborted) return this.exited
     this.closing = true
     if (this.inventory) this.send({ type: 'shutdown' })
-    else this.child.kill('SIGKILL')
-    const timeout = setTimeout(() => this.child.kill('SIGKILL'), 5000)
+    else this.stop()
+    const timeout = setTimeout(this.stop, 5000)
     try { await this.exited } finally { clearTimeout(timeout) }
   }
 }

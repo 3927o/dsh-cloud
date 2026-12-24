@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { watch, type FSWatcher } from 'node:fs'
+import { PROFILE_COMPATIBILITY_FILENAME, PROFILE_PATCH_FILENAME } from '@deepseek-ai/dsh-app-boot'
 import type { TerminalRunStatus } from '@dsh-cloud/contracts'
 import type { AgentRuntimeEvent } from '@dsh-cloud/contracts/runtime'
 import type { LocalState, WorkbenchEvent, WorkbenchInput } from '@dsh-cloud/contracts/workbench'
@@ -9,7 +10,10 @@ import { LocalRuntime } from './host.ts'
 import type { LocalSettings } from './settings.ts'
 
 type Notify = (event: WorkbenchEvent) => void
-type Job = { controller: AbortController; stream?: { runId: string; text: string } }
+type ActiveRun = { id: string; text: string }
+type Job = { controller: AbortController; run?: ActiveRun }
+
+const profileFiles = new Set(['package.json', PROFILE_PATCH_FILENAME, PROFILE_COMPATIBILITY_FILENAME])
 
 export class RuntimeManager {
   private host?: LocalRuntime
@@ -28,13 +32,19 @@ export class RuntimeManager {
   constructor(dir: string, settings: LocalSettings, history: History, notify: Notify) {
     this.history = history
     this.notify = notify
+    let lastReady: Set<string> | undefined
     this.start = () => new LocalRuntime(dir, settings, message => {
       this.logs.push(message.trimEnd().slice(-8192))
       if (this.logs.length > 200) this.logs.shift()
       notify({ type: 'state' })
-    }, () => notify({ type: 'state' }))
+    }, () => {
+      // A failed boot may never reach the missing import. Keep watching the last working set.
+      if (this.host?.inventory) lastReady = this.host.dependencies
+      notify({ type: 'state' })
+    })
     this.watcher = watch(dir, { recursive: true }, (_, file) => {
-      if (file && /(^|[/\\])(\.dsh-cloud|\.git|node_modules)([/\\]|$)/.test(file)) return
+      if (!file || /(^|[/\\])(\.dsh-cloud|\.git|node_modules)([/\\]|$)/.test(file)) return
+      if (!profileFiles.has(file) && !lastReady?.has(file) && !this.host?.dependencies.has(file)) return
       this.pending = true
       clearTimeout(this.timer)
       this.timer = setTimeout(() => { this.timer = undefined; void this.reload() }, 180)
@@ -79,19 +89,25 @@ export class RuntimeManager {
     return this.use(request, host => host.tool(request, name, args))
   }
 
-  cancel(sessionId: string) { this.jobs.get(sessionId)?.controller.abort() }
+  cancel({ sessionId, runId }: WorkbenchInput['cancel']) {
+    const job = this.jobs.get(sessionId)
+    if (job?.run?.id !== runId) throw new PlatformError(409, '此会话当前没有在执行这一轮。')
+    job.controller.abort()
+  }
 
-  stream(sessionId: string) { return this.jobs.get(sessionId)?.stream }
+  activeRun(sessionId: string) { return this.jobs.get(sessionId)?.run }
 
   submit(input: WorkbenchInput['run' | 'rerun'], accepted?: (sessionId: string) => void) {
     if (this.jobs.has(input.sessionId)) throw new PlatformError(409, '当前会话正在执行。')
     const sessionId = 'runId' in input ? randomUUID() : input.sessionId
     return this.use(sessionId, async (host, job) => {
       const run = await this.history.begin(sessionId, host.id, input)
+      const active = { id: run.id, text: '' }
+      job.run = active
       const { signal } = job.controller
       this.notify({ type: 'state', sessionId })
       accepted?.(sessionId)
-      const emit = (event: AgentRuntimeEvent) => this.forward(job, sessionId, run.id, event)
+      const emit = (event: AgentRuntimeEvent) => this.forward(sessionId, active, event)
       let status: TerminalRunStatus
       let error: string | null = null
       try { status = await host.execute(run, signal, emit) }
@@ -105,15 +121,16 @@ export class RuntimeManager {
     })
   }
 
-  private forward(job: Job, sessionId: string, runId: string, message: AgentRuntimeEvent) {
+  private forward(sessionId: string, active: ActiveRun, message: AgentRuntimeEvent) {
+    const runId = active.id
     if (message.type === 'session') return this.notify({ type: 'event', sessionId, runId, event: message.event })
     const { frame } = message
     if (frame.type === 'start') {
-      job.stream = { runId, text: '' }
+      active.text = ''
       this.notify({ type: 'stream', sessionId, runId, delta: '', reset: true })
     } else if (frame.type === 'chunk' && frame.chunk.type === 'text-delta') {
       const delta = frame.chunk.text
-      job.stream!.text += delta
+      active.text += delta
       this.notify({ type: 'stream', sessionId, runId, delta })
     }
   }

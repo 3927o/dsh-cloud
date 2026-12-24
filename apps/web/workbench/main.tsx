@@ -54,12 +54,12 @@ function Workbench({ state, session, initial, switchTo, configure, offline }: {
   const [expanded, expand] = useState(false)
   const [model, setModel] = useState<ModelSelection>()
   const [error, setError] = useState('')
-  const [submitting, setSubmitting] = useState(false)
+  const [submitting, setSubmitting] = useState<'run' | 'rerun'>()
   const last = trace?.runs.at(-1)
   const run = selected ?? last?.id
   const source = trace?.runs.find(r => r.id === run)?.source
   const active = state.sessions.find(s => s.id === session)
-  const busy = submitting || active?.running
+  const busy = !!submitting || active?.running
   const connected = !offline && !disconnected
   const ready = state.status === 'ready' && connected
   const { providers, defaultModel } = state.settings
@@ -72,13 +72,13 @@ function Workbench({ state, session, initial, switchTo, configure, offline }: {
   const inspect = useCallback((id: string) => { select(id); setTab('执行追踪') }, [])
   async function rerun() {
     if (!last || busy || !ready) return
-    setSubmitting(true)
+    setSubmitting('rerun')
     setError('')
     try {
       const result = await api('rerun', { sessionId: session, runId: last.id, model })
       switchTo(result.sessionId)
     } catch (e) { setError(errorText(e)) }
-    finally { setSubmitting(false) }
+    finally { setSubmitting(undefined) }
   }
 
   async function send() {
@@ -86,7 +86,7 @@ function Workbench({ state, session, initial, switchTo, configure, offline }: {
     let value
     try { if (context.trim()) value = JSON.parse(context) }
     catch { setError('context 必须是合法的 JSON。'); return }
-    setSubmitting(true)
+    setSubmitting('run')
     select(undefined)
     setError('')
     setInput('')
@@ -98,7 +98,7 @@ function Workbench({ state, session, initial, switchTo, configure, offline }: {
       setError(errorText(e))
       setInput(draft => draft || input)
       setContext(draft => draft || context)
-    } finally { setSubmitting(false) }
+    } finally { setSubmitting(undefined) }
   }
   return <main className="workbench">
     <header className="local-bar">
@@ -132,7 +132,7 @@ function Workbench({ state, session, initial, switchTo, configure, offline }: {
             <button className="btn btn-sm btn-ghost" aria-expanded={expanded} onClick={() => expand(!expanded)}>
               <Braces />context{context.trim() && <span className="dot dot-accent" />}</button>
             {last ? <button className="btn btn-secondary btn-sm" title="从上一轮开始前派生新会话，写库等操作会再次真实执行"
-              disabled={!ready || busy} onClick={rerun}><RotateCcw />重新执行</button> :
+              disabled={!ready || busy} onClick={rerun}><RotateCcw />{submitting === 'rerun' ? '正在准备…' : '重新执行'}</button> :
               <span className="muted">Enter 发送 · Shift + Enter 换行</span>}
           </div>
           {expanded && <label className="field">本轮 context (JSON)
@@ -143,8 +143,8 @@ function Workbench({ state, session, initial, switchTo, configure, offline }: {
               onChange={e => setInput(e.target.value)} onKeyDown={e => {
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() }
               }} />
-            {busy ? <button className="btn btn-danger send-btn" aria-label="停止当前运行"
-              onClick={() => api('cancel', { sessionId: session }).catch(e => setError(errorText(e)))}><Square /></button> :
+            {submitting !== 'rerun' && last?.status === 'running' ? <button className="btn btn-danger send-btn" aria-label="停止当前运行"
+              onClick={() => api('cancel', { sessionId: session, runId: last.id }).catch(e => setError(errorText(e)))}><Square /></button> :
               <button className="btn btn-primary send-btn" aria-label="发送消息" disabled={!canSend} onClick={send}><ArrowUp /></button>}
           </div>
         </div>

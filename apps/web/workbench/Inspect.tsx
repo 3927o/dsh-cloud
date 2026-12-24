@@ -19,12 +19,12 @@ export const Trace = memo(function Trace({ trace, run }: { trace: LocalTrace; ru
 
 export const Prompts = memo(function Prompts({ trace, run }: { trace: LocalTrace; run?: string }) {
   const [choice, setChoice] = useState('')
-  const attempts = useMemo(() => traceNodes(trace).flatMap(n => n.event && n.attempt ?
-    [{ id: n.id, seq: n.event.seq, attempt: n.attempt, run: n.run?.id }] : []), [trace])
-  const current = attempts.find(n => n.id === choice) ?? attempts.findLast(n => n.run === run) ?? attempts.at(-1)
-  if (!current) return <div className="chat-empty">模型请求结束后，可在这里查看当时的提示词、消息和工具定义。</div>
+  const attempts = useMemo(() => traceNodes(trace).flatMap(n => n.event && n.attempt && n.run?.id === run ?
+    [{ id: n.id, seq: n.event.seq, attempt: n.attempt }] : []), [trace, run])
+  const current = attempts.find(n => n.id === choice) ?? attempts.at(-1)
+  if (!current) return <div className="chat-empty">{run ? '本轮暂无模型请求。' : '发送消息后，在这里查看模型请求。'}</div>
   return <div className="local-scroll trace-stack">
-    <label className="field">历史模型请求<select className="select" value={current.id} onChange={e => setChoice(e.target.value)}>
+    <label className="field">本轮模型请求<select className="select" value={current.id} onChange={e => setChoice(e.target.value)}>
       {attempts.map(n => <option key={n.id} value={n.id}>{n.id} · {n.attempt.header?.data.header.config.model} · 尝试 {n.attempt.number}</option>)}
     </select></label>
     <ModelRequest key={current.id} attempt={current.attempt} events={trace.events} before={current.seq} />

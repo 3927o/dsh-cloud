@@ -64,8 +64,8 @@ export async function dev(dir: string) {
     response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' })
     clients.set(response, sessionId)
     response.write(frame({ type: 'state', sessionId }))
-    const stream = manager.stream(sessionId)
-    if (stream) response.write(frame({ type: 'stream', sessionId, runId: stream.runId, delta: stream.text, reset: true }))
+    const run = manager.activeRun(sessionId)
+    if (run) response.write(frame({ type: 'stream', sessionId, runId: run.id, delta: run.text, reset: true }))
     response.once('close', () => clients.delete(response))
   })
   app.get('/api/state', () => ({
@@ -83,7 +83,7 @@ export async function dev(dir: string) {
     await manager.submit(requests.rerun.parse(request.body), sessionId => reply.send({ sessionId }))
   })
   app.post('/api/cancel', request => {
-    manager.cancel(requests.cancel.parse(request.body).sessionId)
+    manager.cancel(requests.cancel.parse(request.body))
     return { ok: true }
   })
   app.post('/api/tool', request => manager.tool(requests.tool.parse(request.body)))
